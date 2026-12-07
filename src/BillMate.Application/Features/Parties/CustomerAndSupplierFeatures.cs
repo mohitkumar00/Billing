@@ -43,6 +43,9 @@ public sealed record RecordCustomerPaymentCommand(
 public sealed record SupplierDto(Guid Id, string Name, string Phone, string? Gstin, int PaymentTermsDays, decimal OutstandingPayable);
 
 [RequirePermission("purchases.manage")]
+public sealed record GetSuppliersQuery(string? Query = null) : IQuery<IReadOnlyList<SupplierDto>>;
+
+[RequirePermission("purchases.manage")]
 public sealed record CreateSupplierCommand(
     string Name,
     string Phone,
@@ -54,11 +57,106 @@ public sealed record CreateSupplierCommand(
 
 public sealed record PoLineInput(Guid ProductId, decimal OrderedQty, decimal UnitCost, decimal TaxAmount);
 
+public sealed record PurchaseOrderItemDto(
+    Guid ProductId,
+    string ProductName,
+    decimal OrderedQty,
+    decimal ReceivedQty,
+    decimal UnitCost,
+    decimal TaxAmount,
+    decimal LineTotal);
+
+public sealed record PurchaseOrderDto(
+    Guid Id,
+    Guid SupplierId,
+    string SupplierName,
+    string PoNumber,
+    string? SupplierInvoiceNo,
+    PurchaseOrderStatus Status,
+    DateOnly OrderDate,
+    DateOnly? ReceivedDate,
+    decimal TaxableAmount,
+    decimal TaxTotal,
+    decimal GrandTotal,
+    decimal AmountPaid,
+    decimal AmountDue,
+    PurchasePaymentStatus PaymentStatus,
+    string? Notes,
+    IReadOnlyList<PurchaseOrderItemDto> Items,
+    string? BillDocumentPath = null)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool CanEdit => Status is PurchaseOrderStatus.Draft or PurchaseOrderStatus.Ordered;
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool CanReceive => Status is PurchaseOrderStatus.Draft or PurchaseOrderStatus.Ordered;
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool CanCancel => Status != PurchaseOrderStatus.Cancelled;
+}
+
+public sealed record SupplierPaymentDto(
+    Guid Id,
+    Guid SupplierId,
+    Guid? PurchaseOrderId,
+    PaymentMode PaymentMode,
+    decimal Amount,
+    DateTimeOffset PaidAt,
+    string? ReferenceNumber,
+    string? Notes);
+
+public sealed record SupplierLedgerDto(
+    SupplierDto Supplier,
+    IReadOnlyList<PurchaseOrderDto> PurchaseOrders,
+    IReadOnlyList<SupplierPaymentDto> Payments);
+
+[RequirePermission("purchases.manage")]
+public sealed record GetPurchaseOrdersQuery(
+    Guid? SupplierId = null,
+    PurchaseOrderStatus? Status = null,
+    PurchasePaymentStatus? PaymentStatus = null) : IQuery<IReadOnlyList<PurchaseOrderDto>>;
+
+[RequirePermission("purchases.manage")]
+public sealed record GetSupplierLedgerQuery(Guid SupplierId) : IQuery<SupplierLedgerDto>;
+
+[RequirePermission("purchases.manage")]
+public sealed record GetPurchaseOrderBillDocumentQuery(Guid PurchaseOrderId) : IQuery<string?>;
+
 [RequirePermission("purchases.manage")]
 public sealed record CreatePurchaseOrderCommand(Guid SupplierId, IReadOnlyList<PoLineInput> Items, string? Notes = null) : ICommand<Guid>;
 
 [RequirePermission("purchases.manage")]
-public sealed record ReceivePurchaseOrderCommand(Guid PurchaseOrderId, string? SupplierInvoiceNo = null) : ICommand<Unit>;
+public sealed record UpdatePurchaseOrderCommand(Guid PurchaseOrderId, Guid SupplierId, IReadOnlyList<PoLineInput> Items, string? Notes = null) : ICommand<PurchaseOrderDto>;
+
+[RequirePermission("purchases.manage")]
+public sealed record CancelPurchaseOrderCommand(Guid PurchaseOrderId, string? Reason = null) : ICommand<Unit>;
+
+[RequirePermission("purchases.manage")]
+public sealed record ReceivePurchaseOrderCommand(
+    Guid PurchaseOrderId,
+    string? SupplierInvoiceNo = null,
+    PaymentMode? PaymentMode = null,
+    decimal PaidAmount = 0m,
+    string? PaymentReference = null) : ICommand<Unit>;
+
+[RequirePermission("purchases.manage")]
+public sealed record RecordSupplierPaymentCommand(
+    Guid SupplierId,
+    Guid? PurchaseOrderId,
+    PaymentMode PaymentMode,
+    decimal Amount,
+    string? ReferenceNumber = null,
+    string? Notes = null) : ICommand<SupplierDto>;
+
+[RequirePermission("purchases.manage")]
+public sealed record AttachPoBillDocumentCommand(Guid PurchaseOrderId, string BillDocumentPath) : ICommand<Unit>;
+
+public sealed record SupplierPaymentBody(
+    Guid? PurchaseOrderId,
+    PaymentMode PaymentMode,
+    decimal Amount,
+    string? ReferenceNumber = null,
+    string? Notes = null);
 
 public sealed class CreateCustomerValidator : AbstractValidator<CreateCustomerCommand>
 {
@@ -74,9 +172,17 @@ internal sealed class PartyHandlers :
     IRequestHandler<CreateCustomerCommand, CustomerDto>,
     IRequestHandler<SearchCustomersQuery, IReadOnlyList<CustomerDto>>,
     IRequestHandler<RecordCustomerPaymentCommand, CustomerDto>,
+    IRequestHandler<GetSuppliersQuery, IReadOnlyList<SupplierDto>>,
     IRequestHandler<CreateSupplierCommand, SupplierDto>,
+    IRequestHandler<GetPurchaseOrdersQuery, IReadOnlyList<PurchaseOrderDto>>,
+    IRequestHandler<GetSupplierLedgerQuery, SupplierLedgerDto>,
+    IRequestHandler<GetPurchaseOrderBillDocumentQuery, string?>,
     IRequestHandler<CreatePurchaseOrderCommand, Guid>,
-    IRequestHandler<ReceivePurchaseOrderCommand, Unit>
+    IRequestHandler<UpdatePurchaseOrderCommand, PurchaseOrderDto>,
+    IRequestHandler<CancelPurchaseOrderCommand, Unit>,
+    IRequestHandler<ReceivePurchaseOrderCommand, Unit>,
+    IRequestHandler<RecordSupplierPaymentCommand, SupplierDto>,
+    IRequestHandler<AttachPoBillDocumentCommand, Unit>
 {
     private readonly IApplicationDbContext _db;
     private readonly ICurrentUserService _currentUser;
@@ -142,6 +248,23 @@ internal sealed class PartyHandlers :
         return Map(customer);
     }
 
+    public async Task<IReadOnlyList<SupplierDto>> Handle(GetSuppliersQuery request, CancellationToken ct)
+    {
+        var businessId = _currentUser.BusinessId ?? throw new UnauthorizedAppException("AUTH_003", "Missing business context.");
+        var query = _db.Suppliers.AsNoTracking().Where(s => s.BusinessId == businessId);
+
+        if (!string.IsNullOrWhiteSpace(request.Query))
+        {
+            var term = request.Query.Trim().ToLowerInvariant();
+            query = query.Where(s => s.Name.ToLower().Contains(term) || s.Phone.Contains(term));
+        }
+
+        return await query
+            .OrderBy(s => s.Name)
+            .Select(s => new SupplierDto(s.Id, s.Name, s.Phone, s.Gstin, s.PaymentTermsDays, s.OutstandingPayable))
+            .ToListAsync(ct);
+    }
+
     public async Task<SupplierDto> Handle(CreateSupplierCommand request, CancellationToken ct)
     {
         var businessId = _currentUser.BusinessId ?? throw new UnauthorizedAppException("AUTH_003", "Missing business context.");
@@ -151,9 +274,80 @@ internal sealed class PartyHandlers :
         return new SupplierDto(supplier.Id, supplier.Name, supplier.Phone, supplier.Gstin, supplier.PaymentTermsDays, supplier.OutstandingPayable);
     }
 
+    public async Task<IReadOnlyList<PurchaseOrderDto>> Handle(GetPurchaseOrdersQuery request, CancellationToken ct)
+    {
+        var businessId = _currentUser.BusinessId ?? throw new UnauthorizedAppException("AUTH_003", "Missing business context.");
+        var query = _db.PurchaseOrders.AsNoTracking()
+            .Include(p => p.Items)
+            .Where(p => p.BusinessId == businessId);
+
+        if (request.SupplierId.HasValue)
+            query = query.Where(p => p.SupplierId == request.SupplierId.Value);
+        if (request.Status.HasValue)
+            query = query.Where(p => p.Status == request.Status.Value);
+        if (request.PaymentStatus.HasValue)
+            query = query.Where(p => p.PaymentStatus == request.PaymentStatus.Value);
+
+        var pos = await query.OrderByDescending(p => p.OrderDate).ThenByDescending(p => p.CreatedAt).Take(200).ToListAsync(ct);
+        var suppliers = await _db.Suppliers.AsNoTracking().Where(s => s.BusinessId == businessId).ToDictionaryAsync(s => s.Id, s => s.Name, ct);
+        var productNames = await _db.Products.AsNoTracking().Where(p => p.BusinessId == businessId).ToDictionaryAsync(p => p.Id, p => p.Name, ct);
+
+        return pos.Select(p => MapPo(p, suppliers.GetValueOrDefault(p.SupplierId, "Unknown"), productNames)).ToArray();
+    }
+
+    public async Task<SupplierLedgerDto> Handle(GetSupplierLedgerQuery request, CancellationToken ct)
+    {
+        var businessId = _currentUser.BusinessId ?? throw new UnauthorizedAppException("AUTH_003", "Missing business context.");
+        var supplier = await _db.Suppliers.AsNoTracking()
+            .FirstOrDefaultAsync(s => s.Id == request.SupplierId && s.BusinessId == businessId, ct)
+            ?? throw new NotFoundException("SUP_001", "Supplier not found.");
+
+        var pos = await _db.PurchaseOrders.AsNoTracking()
+            .Include(p => p.Items)
+            .Where(p => p.BusinessId == businessId && p.SupplierId == supplier.Id)
+            .OrderByDescending(p => p.OrderDate)
+            .ToListAsync(ct);
+
+        var payments = await _db.SupplierPayments.AsNoTracking()
+            .Where(sp => sp.BusinessId == businessId && sp.SupplierId == supplier.Id)
+            .OrderByDescending(sp => sp.PaidAt)
+            .Select(sp => new SupplierPaymentDto(sp.Id, sp.SupplierId, sp.PurchaseOrderId, sp.PaymentMode, sp.Amount, sp.PaidAt, sp.ReferenceNumber, sp.Notes))
+            .ToListAsync(ct);
+
+        var productNames = await _db.Products.AsNoTracking().Where(p => p.BusinessId == businessId).ToDictionaryAsync(p => p.Id, p => p.Name, ct);
+
+        return new SupplierLedgerDto(
+            new SupplierDto(supplier.Id, supplier.Name, supplier.Phone, supplier.Gstin, supplier.PaymentTermsDays, supplier.OutstandingPayable),
+            pos.Select(p => MapPo(p, supplier.Name, productNames)).ToArray(),
+            payments);
+    }
+
+    public async Task<string?> Handle(GetPurchaseOrderBillDocumentQuery request, CancellationToken ct)
+    {
+        var businessId = _currentUser.BusinessId ?? throw new UnauthorizedAppException("AUTH_003", "Missing business context.");
+        return await _db.PurchaseOrders.AsNoTracking()
+            .Where(p => p.Id == request.PurchaseOrderId && p.BusinessId == businessId)
+            .Select(p => p.BillDocumentPath)
+            .FirstOrDefaultAsync(ct);
+    }
+
     public async Task<Guid> Handle(CreatePurchaseOrderCommand request, CancellationToken ct)
     {
         var businessId = _currentUser.BusinessId ?? throw new UnauthorizedAppException("AUTH_003", "Missing business context.");
+        if (request.Items.Count == 0)
+            throw new Domain.Exceptions.DomainException("PO_006", "Purchase order must have at least one item.");
+
+        var supplierExists = await _db.Suppliers.AnyAsync(s => s.Id == request.SupplierId && s.BusinessId == businessId, ct);
+        if (!supplierExists)
+            throw new NotFoundException("SUP_001", "Supplier not found.");
+
+        var requestedProductIds = request.Items.Select(i => i.ProductId).Distinct().ToArray();
+        var validProductCount = await _db.Products.CountAsync(p => p.BusinessId == businessId && requestedProductIds.Contains(p.Id), ct);
+        if (validProductCount != requestedProductIds.Length)
+            throw new NotFoundException("INV_001", "One or more products were not found.");
+
+        await _db.AcquireBusinessInvoiceLockAsync(businessId, ct);
+
         var count = await _db.PurchaseOrders.IgnoreQueryFilters().CountAsync(p => p.BusinessId == businessId, ct);
         var po = PurchaseOrder.Create(businessId, request.SupplierId, $"PO-{DateTime.UtcNow:yyyy}-{count + 1:0000}", request.Notes);
 
@@ -167,17 +361,115 @@ internal sealed class PartyHandlers :
         return po.Id;
     }
 
-    public async Task<Unit> Handle(ReceivePurchaseOrderCommand request, CancellationToken ct)
+    public async Task<PurchaseOrderDto> Handle(UpdatePurchaseOrderCommand request, CancellationToken ct)
     {
         var businessId = _currentUser.BusinessId ?? throw new UnauthorizedAppException("AUTH_003", "Missing business context.");
-        var userId = _currentUser.UserId ?? throw new UnauthorizedAppException("AUTH_003", "Missing user context.");
+        if (request.Items.Count == 0)
+            throw new Domain.Exceptions.DomainException("PO_006", "Purchase order must have at least one item.");
 
         var po = await _db.PurchaseOrders
             .Include(p => p.Items)
             .FirstOrDefaultAsync(p => p.Id == request.PurchaseOrderId && p.BusinessId == businessId, ct)
             ?? throw new NotFoundException("PO_004", "Purchase order not found.");
 
+        var supplier = await _db.Suppliers.AsNoTracking()
+            .FirstOrDefaultAsync(s => s.Id == request.SupplierId && s.BusinessId == businessId, ct)
+            ?? throw new NotFoundException("SUP_001", "Supplier not found.");
+
+        var requestedProductIds = request.Items.Select(i => i.ProductId).Distinct().ToArray();
+        var productNames = await _db.Products.AsNoTracking()
+            .Where(p => p.BusinessId == businessId && requestedProductIds.Contains(p.Id))
+            .ToDictionaryAsync(p => p.Id, p => p.Name, ct);
+        if (productNames.Count != requestedProductIds.Length)
+            throw new NotFoundException("INV_001", "One or more products were not found.");
+
+        _db.PurchaseOrderItems.RemoveRange(po.Items);
+        po.UpdateDetails(request.SupplierId, request.Notes);
+
+        foreach (var item in request.Items)
+        {
+            var added = po.AddItem(item.ProductId, item.OrderedQty, item.UnitCost, item.TaxAmount);
+            _db.PurchaseOrderItems.Add(added);
+        }
+
+        await _db.SaveChangesAsync(ct);
+        return MapPo(po, supplier.Name, productNames);
+    }
+
+    public async Task<Unit> Handle(CancelPurchaseOrderCommand request, CancellationToken ct)
+    {
+        var businessId = _currentUser.BusinessId ?? throw new UnauthorizedAppException("AUTH_003", "Missing business context.");
+        var userId = _currentUser.UserId ?? throw new UnauthorizedAppException("AUTH_003", "Missing user context.");
+
+        await _db.AcquireBusinessInvoiceLockAsync(businessId, ct);
+
+        var po = await _db.PurchaseOrders
+            .Include(p => p.Items)
+            .FirstOrDefaultAsync(p => p.Id == request.PurchaseOrderId && p.BusinessId == businessId, ct)
+            ?? throw new NotFoundException("PO_004", "Purchase order not found.");
+
+        if (po.Status == PurchaseOrderStatus.Received)
+        {
+            var supplier = await _db.Suppliers.FirstOrDefaultAsync(s => s.Id == po.SupplierId && s.BusinessId == businessId, ct);
+            if (supplier is not null && po.AmountDue > 0m)
+            {
+                supplier.ReversePayable(po.AmountDue);
+            }
+
+            var productIds = po.Items.Select(i => i.ProductId).Distinct().ToArray();
+            var products = await _db.Products.Where(p => p.BusinessId == businessId && productIds.Contains(p.Id)).ToDictionaryAsync(p => p.Id, ct);
+
+            foreach (var item in po.Items)
+            {
+                var qtyToReverse = item.ReceivedQty > 0m ? item.ReceivedQty : item.OrderedQty;
+                if (qtyToReverse > 0m && products.TryGetValue(item.ProductId, out var product) && !product.IsService)
+                {
+                    var balanceAfter = product.DeductStock(qtyToReverse);
+                    _db.StockMovements.Add(StockMovement.Create(
+                        businessId, product.Id, StockMovementType.AdjustmentRemove, -qtyToReverse, balanceAfter, userId,
+                        "PURCHASE_CANCEL", po.Id, string.IsNullOrWhiteSpace(request.Reason) ? $"Cancelled {po.PoNumber}" : request.Reason.Trim()));
+                }
+            }
+        }
+
+        po.Cancel();
+        await _db.SaveChangesAsync(ct);
+        return Unit.Value;
+    }
+
+    public async Task<Unit> Handle(ReceivePurchaseOrderCommand request, CancellationToken ct)
+    {
+        var businessId = _currentUser.BusinessId ?? throw new UnauthorizedAppException("AUTH_003", "Missing business context.");
+        var userId = _currentUser.UserId ?? throw new UnauthorizedAppException("AUTH_003", "Missing user context.");
+
+        await _db.AcquireBusinessInvoiceLockAsync(businessId, ct);
+
+        var po = await _db.PurchaseOrders
+            .Include(p => p.Items)
+            .FirstOrDefaultAsync(p => p.Id == request.PurchaseOrderId && p.BusinessId == businessId, ct)
+            ?? throw new NotFoundException("PO_004", "Purchase order not found.");
+
+        var supplier = await _db.Suppliers.FirstOrDefaultAsync(s => s.Id == po.SupplierId && s.BusinessId == businessId, ct)
+            ?? throw new NotFoundException("SUP_001", "Supplier not found.");
+
         po.MarkReceived(request.SupplierInvoiceNo);
+        supplier.AddPayable(po.GrandTotal);
+
+        if (request.PaidAmount > 0m)
+        {
+            var payAmount = Math.Min(po.GrandTotal, request.PaidAmount);
+            po.ApplyPayment(payAmount);
+            supplier.RecordPayment(payAmount);
+            _db.SupplierPayments.Add(SupplierPayment.Create(
+                businessId,
+                supplier.Id,
+                request.PaymentMode ?? PaymentMode.Cash,
+                payAmount,
+                userId,
+                po.Id,
+                request.PaymentReference,
+                $"Payment on GRN {po.PoNumber}"));
+        }
 
         var productIds = po.Items.Select(i => i.ProductId).Distinct().ToArray();
         var products = await _db.Products.Where(p => p.BusinessId == businessId && productIds.Contains(p.Id)).ToDictionaryAsync(p => p.Id, ct);
@@ -196,6 +488,73 @@ internal sealed class PartyHandlers :
         await _db.SaveChangesAsync(ct);
         return Unit.Value;
     }
+
+    public async Task<SupplierDto> Handle(RecordSupplierPaymentCommand request, CancellationToken ct)
+    {
+        var businessId = _currentUser.BusinessId ?? throw new UnauthorizedAppException("AUTH_003", "Missing business context.");
+        var userId = _currentUser.UserId ?? throw new UnauthorizedAppException("AUTH_003", "Missing user context.");
+
+        var supplier = await _db.Suppliers.FirstOrDefaultAsync(s => s.Id == request.SupplierId && s.BusinessId == businessId, ct)
+            ?? throw new NotFoundException("SUP_001", "Supplier not found.");
+
+        if (request.PurchaseOrderId.HasValue)
+        {
+            var po = await _db.PurchaseOrders.FirstOrDefaultAsync(p => p.Id == request.PurchaseOrderId.Value && p.SupplierId == supplier.Id && p.BusinessId == businessId, ct)
+                ?? throw new NotFoundException("PO_004", "Purchase order not found.");
+            po.ApplyPayment(request.Amount);
+        }
+
+        supplier.RecordPayment(request.Amount);
+        _db.SupplierPayments.Add(SupplierPayment.Create(
+            businessId,
+            supplier.Id,
+            request.PaymentMode,
+            request.Amount,
+            userId,
+            request.PurchaseOrderId,
+            request.ReferenceNumber,
+            request.Notes));
+
+        await _db.SaveChangesAsync(ct);
+        return new SupplierDto(supplier.Id, supplier.Name, supplier.Phone, supplier.Gstin, supplier.PaymentTermsDays, supplier.OutstandingPayable);
+    }
+
+    public async Task<Unit> Handle(AttachPoBillDocumentCommand request, CancellationToken ct)
+    {
+        var businessId = _currentUser.BusinessId ?? throw new UnauthorizedAppException("AUTH_003", "Missing business context.");
+        var po = await _db.PurchaseOrders.FirstOrDefaultAsync(p => p.Id == request.PurchaseOrderId && p.BusinessId == businessId, ct)
+            ?? throw new NotFoundException("PO_004", "Purchase order not found.");
+
+        po.SetBillDocument(request.BillDocumentPath);
+        await _db.SaveChangesAsync(ct);
+        return Unit.Value;
+    }
+
+    private static PurchaseOrderDto MapPo(PurchaseOrder p, string supplierName, IReadOnlyDictionary<Guid, string> productNames) => new(
+        p.Id,
+        p.SupplierId,
+        supplierName,
+        p.PoNumber,
+        p.SupplierInvoiceNo,
+        p.Status,
+        p.OrderDate,
+        p.ReceivedDate,
+        p.TaxableAmount,
+        p.TaxTotal,
+        p.GrandTotal,
+        p.AmountPaid,
+        p.AmountDue,
+        p.PaymentStatus,
+        p.Notes,
+        p.Items.Select(i => new PurchaseOrderItemDto(
+            i.ProductId,
+            productNames.GetValueOrDefault(i.ProductId, "Item"),
+            i.OrderedQty,
+            i.ReceivedQty,
+            i.UnitCost,
+            i.TaxAmount,
+            i.LineTotal)).ToArray(),
+        p.BillDocumentPath);
 
     private static CustomerDto Map(Customer c) => new(
         c.Id, c.Name, c.Phone, c.Gstin, c.StateCode, c.PricingTier, c.CreditLimit, c.OutstandingBalance, c.LoyaltyPoints);

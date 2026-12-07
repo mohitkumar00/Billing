@@ -93,3 +93,17 @@ public enum SyncStatus
     Conflict,
     Failed
 }
+
+public enum BusinessStatus
+{
+    Trial = 1,
+    Active = 2,
+    Suspended = 3
+}
+
+public enum PurchasePaymentStatus
+{
+    Unpaid = 0,
+    Partial = 1,
+    Paid = 2
+}

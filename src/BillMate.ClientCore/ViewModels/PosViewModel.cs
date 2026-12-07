@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.Globalization;
 using System.Net;
 using BillMate.Application.Common.Interfaces;
+using BillMate.Application.Features.Categories;
 using BillMate.Application.Features.Invoices;
 using BillMate.Application.Features.Parties;
 using BillMate.Application.Features.Products;
@@ -84,9 +85,37 @@ public sealed partial class PosViewModel : StatefulViewModelBase
     private readonly IBillMateApi _api;
     private readonly OfflineLocalStore _localStore;
     private readonly ClientSessionState _session;
+    private readonly IPdfViewerService? _pdfViewer;
     private CancellationTokenSource? _customerLookupCts;
+    private Guid? _lastInvoiceId;
+    private string? _lastInvoiceNumber;
+    private string? _lastCustomerPhone;
 
     public ObservableCollection<ProductDto> CatalogProducts { get; } = [];
+    public ObservableCollection<CategoryDto> Categories { get; } = [];
+    public ObservableCollection<CategoryDto> SubCategories { get; } = [];
+
+    [ObservableProperty]
+    private CategoryDto? _selectedParentCategory;
+
+    [ObservableProperty]
+    private CategoryDto? _selectedSubCategory;
+
+    partial void OnSelectedParentCategoryChanged(CategoryDto? value)
+    {
+        SubCategories.Clear();
+        if (value is not null)
+        {
+            foreach (var c in value.Children) SubCategories.Add(c);
+        }
+        SelectedSubCategory = null;
+        _ = SearchCatalogAsync();
+    }
+
+    partial void OnSelectedSubCategoryChanged(CategoryDto? value)
+    {
+        _ = SearchCatalogAsync();
+    }
     public ObservableCollection<CartLineViewModel> CartLines { get; } = [];
     public ObservableCollection<HeldCartSnapshot> HeldBills { get; } = [];
     public ObservableCollection<CustomerDto> CustomerSuggestions { get; } = [];
@@ -111,6 +140,10 @@ public sealed partial class PosViewModel : StatefulViewModelBase
     private decimal _grandTotal;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsCashSelected))]
+    [NotifyPropertyChangedFor(nameof(IsUpiSelected))]
+    [NotifyPropertyChangedFor(nameof(IsCardSelected))]
+    [NotifyPropertyChangedFor(nameof(IsCreditSelected))]
     private PaymentMode _selectedPaymentMode = PaymentMode.Cash;
 
     [ObservableProperty]
@@ -132,12 +165,23 @@ public sealed partial class PosViewModel : StatefulViewModelBase
     private bool _isCustomerSuggestionsOpen;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasBillNotes))]
     private string _billNotes = string.Empty;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(TotalSplitPaymentAmount))]
     [NotifyPropertyChangedFor(nameof(RemainingSplitAmount))]
+    [NotifyPropertyChangedFor(nameof(IsCashSelected))]
+    [NotifyPropertyChangedFor(nameof(IsUpiSelected))]
+    [NotifyPropertyChangedFor(nameof(IsCardSelected))]
+    [NotifyPropertyChangedFor(nameof(IsCreditSelected))]
     private bool _isSplitPaymentEnabled;
+
+    [ObservableProperty]
+    private bool _isBillDiscountExpanded;
+
+    [ObservableProperty]
+    private bool _isBillNotesExpanded;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(TotalSplitPaymentAmount))]
@@ -155,8 +199,14 @@ public sealed partial class PosViewModel : StatefulViewModelBase
     private decimal _splitCardAmount;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(TotalSplitPaymentAmount))]
+    [NotifyPropertyChangedFor(nameof(RemainingSplitAmount))]
+    private decimal _splitCreditAmount;
+
+    [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(TotalSavings))]
     [NotifyPropertyChangedFor(nameof(HasAnyDiscounts))]
+    [NotifyPropertyChangedFor(nameof(HasBillDiscount))]
     private decimal _billDiscountAmount;
 
     partial void OnBillDiscountAmountChanged(decimal value)
@@ -171,6 +221,7 @@ public sealed partial class PosViewModel : StatefulViewModelBase
     private string? _lastReceiptNumber;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasSavedPdf))]
     private string? _lastSavedPdfPath;
 
     [ObservableProperty]
@@ -187,18 +238,26 @@ public sealed partial class PosViewModel : StatefulViewModelBase
 
     public decimal ChangeToReturn => Math.Max(0m, CashTendered - GrandTotal);
     public decimal TotalSplitPaymentAmount => IsSplitPaymentEnabled
-        ? SplitCashAmount + SplitUpiAmount + SplitCardAmount
+        ? SplitCashAmount + SplitUpiAmount + SplitCardAmount + SplitCreditAmount
         : SplitPayments.Sum(x => x.Amount);
     public decimal RemainingSplitAmount => Math.Max(0m, GrandTotal - TotalSplitPaymentAmount);
+    public bool HasSavedPdf => !string.IsNullOrWhiteSpace(LastSavedPdfPath);
     public decimal TotalItemDiscounts => CartLines.Sum(l => l.DiscountAmount);
     public decimal TotalSavings => TotalItemDiscounts + BillDiscountAmount;
     public bool HasAnyDiscounts => TotalSavings > 0;
+    public bool HasBillDiscount => BillDiscountAmount > 0m;
+    public bool HasBillNotes => !string.IsNullOrWhiteSpace(BillNotes);
+    public bool IsCashSelected => !IsSplitPaymentEnabled && SelectedPaymentMode == PaymentMode.Cash;
+    public bool IsUpiSelected => !IsSplitPaymentEnabled && SelectedPaymentMode == PaymentMode.Upi;
+    public bool IsCardSelected => !IsSplitPaymentEnabled && SelectedPaymentMode == PaymentMode.Card;
+    public bool IsCreditSelected => !IsSplitPaymentEnabled && SelectedPaymentMode == PaymentMode.Credit;
 
-    public PosViewModel(IBillMateApi api, OfflineLocalStore localStore, ClientSessionState session)
+    public PosViewModel(IBillMateApi api, OfflineLocalStore localStore, ClientSessionState session, IPdfViewerService? pdfViewer = null)
     {
         _api = api;
         _localStore = localStore;
         _session = session;
+        _pdfViewer = pdfViewer;
     }
 
     [RelayCommand]
@@ -211,9 +270,21 @@ public sealed partial class PosViewModel : StatefulViewModelBase
             _ => SelectedPaymentMode
         };
 
-        if (parsedMode == SelectedPaymentMode)
+        if (parsedMode == SelectedPaymentMode && !IsSplitPaymentEnabled)
         {
             return;
+        }
+
+        if (IsSplitPaymentEnabled)
+        {
+            IsSplitPaymentEnabled = false;
+            SplitCashAmount = 0m;
+            SplitUpiAmount = 0m;
+            SplitCardAmount = 0m;
+            SplitCreditAmount = 0m;
+            SplitPayments.Clear();
+            OnPropertyChanged(nameof(TotalSplitPaymentAmount));
+            OnPropertyChanged(nameof(RemainingSplitAmount));
         }
 
         SelectedPaymentMode = parsedMode;
@@ -222,6 +293,18 @@ public sealed partial class PosViewModel : StatefulViewModelBase
             CashTendered = GrandTotal;
         }
         OnPropertyChanged(nameof(ChangeToReturn));
+    }
+
+    [RelayCommand]
+    public void ToggleBillDiscount()
+    {
+        IsBillDiscountExpanded = !IsBillDiscountExpanded;
+    }
+
+    [RelayCommand]
+    public void ToggleBillNotes()
+    {
+        IsBillNotesExpanded = !IsBillNotesExpanded;
     }
 
     [RelayCommand]
@@ -288,6 +371,7 @@ public sealed partial class PosViewModel : StatefulViewModelBase
             SplitCashAmount = GrandTotal;
             SplitUpiAmount = 0m;
             SplitCardAmount = 0m;
+            SplitCreditAmount = 0m;
             if (SplitPayments.Count == 0)
             {
                 SplitPayments.Add(new SplitPaymentLineViewModel(PaymentMode.Cash, GrandTotal));
@@ -298,11 +382,24 @@ public sealed partial class PosViewModel : StatefulViewModelBase
             SplitCashAmount = 0m;
             SplitUpiAmount = 0m;
             SplitCardAmount = 0m;
+            SplitCreditAmount = 0m;
             SplitPayments.Clear();
         }
 
         OnPropertyChanged(nameof(TotalSplitPaymentAmount));
         OnPropertyChanged(nameof(RemainingSplitAmount));
+    }
+
+    [RelayCommand]
+    public void PutRemainingInSplitCredit()
+    {
+        if (!IsSplitPaymentEnabled)
+        {
+            return;
+        }
+
+        var paidNow = SplitCashAmount + SplitUpiAmount + SplitCardAmount;
+        SplitCreditAmount = Math.Max(0m, GrandTotal - paidNow);
     }
 
     [RelayCommand]
@@ -426,7 +523,18 @@ public sealed partial class PosViewModel : StatefulViewModelBase
                 try
                 {
                     using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
-                    var remote = await _api.SearchProductsAsync(SearchQuery, 60, cts.Token);
+                    if (Categories.Count == 0)
+                    {
+                        try
+                        {
+                            var cats = await _api.GetCategoriesAsync(cts.Token);
+                            Categories.Clear();
+                            foreach (var c in cats) Categories.Add(c);
+                        }
+                        catch { }
+                    }
+                    var categoryId = SelectedSubCategory?.Id ?? SelectedParentCategory?.Id;
+                    var remote = await _api.SearchProductsAsync(SearchQuery, 60, categoryId, cts.Token);
                     if (remote.Count > 0)
                     {
                         await _localStore.UpsertProductsAsync(remote, cts.Token);
@@ -503,6 +611,8 @@ public sealed partial class PosViewModel : StatefulViewModelBase
         CustomerName = string.Empty;
         CustomerGstin = string.Empty;
         BillNotes = string.Empty;
+        IsBillDiscountExpanded = false;
+        IsBillNotesExpanded = false;
         CustomerSuggestions.Clear();
         IsCustomerSuggestionsOpen = false;
         RecalculateCart();
@@ -609,7 +719,21 @@ public sealed partial class PosViewModel : StatefulViewModelBase
                 return;
             }
 
+            var hasCreditPayment = payments.Any(p => p.PaymentMode == PaymentMode.Credit && p.Amount > 0m);
+
+            if (hasCreditPayment && !SelectedCustomerId.HasValue &&
+                (string.IsNullOrWhiteSpace(CustomerPhone) || string.IsNullOrWhiteSpace(CustomerName)))
+            {
+                // Allow lookup by phone alone if the customer already exists, otherwise require both
+                if (string.IsNullOrWhiteSpace(CustomerPhone))
+                {
+                    ToastMessage = "Customer Name & Phone are required for Credit (Udhaar) bills so it can be tracked in Khata.";
+                    return;
+                }
+            }
+
             Guid? customerId = SelectedCustomerId;
+            var customerNetworkOffline = false;
             if (!customerId.HasValue && !string.IsNullOrWhiteSpace(CustomerPhone))
             {
                 try
@@ -629,7 +753,25 @@ public sealed partial class PosViewModel : StatefulViewModelBase
                         customerId = createdCustomer.Id;
                     }
                 }
-                catch { }
+                catch (Refit.ApiException apiEx)
+                {
+                    if (hasCreditPayment)
+                    {
+                        var detail = string.IsNullOrWhiteSpace(apiEx.Content) ? apiEx.ReasonPhrase : apiEx.Content;
+                        ToastMessage = $"Customer lookup/create failed ({(int)apiEx.StatusCode}): {detail}";
+                        return;
+                    }
+                }
+                catch (Exception)
+                {
+                    customerNetworkOffline = true;
+                }
+            }
+
+            if (hasCreditPayment && !customerId.HasValue && !customerNetworkOffline)
+            {
+                ToastMessage = "Customer not found — please enter both Customer Name & Phone for Credit (Udhaar) bills.";
+                return;
             }
 
             var command = new CreateInvoiceCommand(
@@ -645,6 +787,9 @@ public sealed partial class PosViewModel : StatefulViewModelBase
                 var saved = await _api.CreateInvoiceAsync(command, ct);
                 IsOfflineMode = false;
                 LastReceiptNumber = saved.InvoiceNumber;
+                _lastInvoiceId = saved.Id;
+                _lastInvoiceNumber = saved.InvoiceNumber;
+                _lastCustomerPhone = CustomerPhone;
 
                 await SavePdfAndTryPrintAsync(saved.Id, saved.InvoiceNumber, ct);
             }
@@ -655,6 +800,9 @@ public sealed partial class PosViewModel : StatefulViewModelBase
                 await _localStore.EnqueueOfflineInvoiceAsync(command, ct);
                 LastReceiptNumber = $"OFF-{idempotencyKey.ToString("N")[..6].ToUpperInvariant()}";
                 LastSavedPdfPath = null;
+                _lastInvoiceId = null;
+                _lastInvoiceNumber = null;
+                _lastCustomerPhone = CustomerPhone;
                 ToastMessage = $"Saved offline as {LastReceiptNumber}. Will sync on LAN reconnect.";
             }
 
@@ -687,7 +835,13 @@ public sealed partial class PosViewModel : StatefulViewModelBase
             CustomerName = string.Empty;
             CustomerGstin = string.Empty;
             BillNotes = string.Empty;
+            IsBillDiscountExpanded = false;
+            IsBillNotesExpanded = false;
             IsSplitPaymentEnabled = false;
+            SplitCashAmount = 0m;
+            SplitUpiAmount = 0m;
+            SplitCardAmount = 0m;
+            SplitCreditAmount = 0m;
             SplitPayments.Clear();
             CustomerSuggestions.Clear();
             IsCustomerSuggestionsOpen = false;
@@ -704,7 +858,7 @@ public sealed partial class PosViewModel : StatefulViewModelBase
                 : [];
         }
 
-        var splitInputs = new List<InvoicePaymentInput>(3);
+        var splitInputs = new List<InvoicePaymentInput>(4);
         if (SplitCashAmount > 0m)
         {
             splitInputs.Add(new InvoicePaymentInput(PaymentMode.Cash, SplitCashAmount));
@@ -718,6 +872,11 @@ public sealed partial class PosViewModel : StatefulViewModelBase
         if (SplitCardAmount > 0m)
         {
             splitInputs.Add(new InvoicePaymentInput(PaymentMode.Card, SplitCardAmount));
+        }
+
+        if (SplitCreditAmount > 0m)
+        {
+            splitInputs.Add(new InvoicePaymentInput(PaymentMode.Credit, SplitCreditAmount));
         }
 
         if (splitInputs.Count > 0)
@@ -795,15 +954,23 @@ public sealed partial class PosViewModel : StatefulViewModelBase
         await File.WriteAllBytesAsync(fullPath, pdfBytes, ct);
         LastSavedPdfPath = fullPath;
 
+        if (_pdfViewer is not null)
+        {
+            await _pdfViewer.OpenPdfAsync(new PdfDocumentRequest(
+                FilePath: fullPath,
+                Title: $"Bill Preview — {invoiceNumber}",
+                InvoiceId: invoiceId,
+                InvoiceNumber: invoiceNumber,
+                CustomerPhone: _lastCustomerPhone,
+                WhatsAppMessage: $"Hello from {_session.BusinessName}! Please find attached your bill {invoiceNumber} (Total: ₹{GrandTotal:N2})."), ct);
+            ToastMessage = $"Bill {invoiceNumber} saved. Opened in-app preview.";
+            return;
+        }
+
         var printSucceeded = await TryPrintPdfAsync(fullPath);
-        if (printSucceeded)
-        {
-            ToastMessage = $"Bill {invoiceNumber} saved, PDF saved and sent to printer.";
-        }
-        else
-        {
-            ToastMessage = $"Bill {invoiceNumber} saved. PDF saved at '{fullPath}'. No printer configured.";
-        }
+        ToastMessage = printSucceeded
+            ? $"Bill {invoiceNumber} saved, PDF saved and sent to printer."
+            : $"Bill {invoiceNumber} saved. PDF saved at '{fullPath}'.";
     }
 
     [RelayCommand]
@@ -815,10 +982,75 @@ public sealed partial class PosViewModel : StatefulViewModelBase
             return;
         }
 
+        if (_pdfViewer is not null)
+        {
+            await _pdfViewer.OpenPdfAsync(new PdfDocumentRequest(
+                FilePath: LastSavedPdfPath,
+                Title: $"Bill Preview — {_lastInvoiceNumber ?? Path.GetFileNameWithoutExtension(LastSavedPdfPath)}",
+                InvoiceId: _lastInvoiceId,
+                InvoiceNumber: _lastInvoiceNumber,
+                CustomerPhone: _lastCustomerPhone,
+                AutoPrint: true));
+            ToastMessage = $"Opened '{Path.GetFileName(LastSavedPdfPath)}' print preview.";
+            return;
+        }
+
         var printed = await TryPrintPdfAsync(LastSavedPdfPath);
-        ToastMessage = printed
-            ? $"Sent '{Path.GetFileName(LastSavedPdfPath)}' to printer."
+        if (printed)
+        {
+            ToastMessage = $"Sent '{Path.GetFileName(LastSavedPdfPath)}' to printer.";
+            return;
+        }
+
+        var opened = await TryOpenPdfAsync(LastSavedPdfPath);
+        ToastMessage = opened
+            ? $"Opened '{Path.GetFileName(LastSavedPdfPath)}' for viewing/printing."
             : $"Could not print. PDF is saved at '{LastSavedPdfPath}'.";
+    }
+
+    [RelayCommand]
+    public async Task OpenLastSavedPdfAsync()
+    {
+        if (string.IsNullOrWhiteSpace(LastSavedPdfPath) || !File.Exists(LastSavedPdfPath))
+        {
+            ToastMessage = "No saved PDF found to open.";
+            return;
+        }
+
+        if (_pdfViewer is not null)
+        {
+            await _pdfViewer.OpenPdfAsync(new PdfDocumentRequest(
+                FilePath: LastSavedPdfPath,
+                Title: $"Bill Preview — {_lastInvoiceNumber ?? Path.GetFileNameWithoutExtension(LastSavedPdfPath)}",
+                InvoiceId: _lastInvoiceId,
+                InvoiceNumber: _lastInvoiceNumber,
+                CustomerPhone: _lastCustomerPhone));
+            ToastMessage = $"Previewing '{Path.GetFileName(LastSavedPdfPath)}'.";
+            return;
+        }
+
+        var opened = await TryOpenPdfAsync(LastSavedPdfPath);
+        ToastMessage = opened
+            ? $"Opened '{Path.GetFileName(LastSavedPdfPath)}'."
+            : $"PDF is saved at '{LastSavedPdfPath}'.";
+    }
+
+    private static Task<bool> TryOpenPdfAsync(string pdfPath)
+    {
+        try
+        {
+            var info = new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = pdfPath,
+                UseShellExecute = true
+            };
+            var process = System.Diagnostics.Process.Start(info);
+            return Task.FromResult(process != null);
+        }
+        catch
+        {
+            return Task.FromResult(false);
+        }
     }
 
     private static string? GetFileNameFromHeaders(string? fileNameHeader)

@@ -111,6 +111,14 @@ public sealed class User : BaseEntity, IAggregateRoot
         PinHash = pinHash;
         MarkUpdated();
     }
+
+    public void SetPasswordHash(string passwordHash)
+    {
+        if (string.IsNullOrWhiteSpace(passwordHash))
+            throw new DomainException("VAL_073", "Password hash is required.");
+        PasswordHash = passwordHash;
+        MarkUpdated();
+    }
 }
 
 public sealed class RefreshToken : BaseEntity

@@ -64,6 +64,28 @@ public class IndianRetailFeaturesTests
     }
 
     [Fact]
+    public async Task ExcelImportService_SampleTemplate_ContainsCategorySubCategoryAndAllTableFields()
+    {
+        var csv = ExcelImportService.GetSampleCsvTemplate();
+        using var ms = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(csv));
+        var items = await ExcelImportService.ParseStreamAsync(ms, "billmate_items_template.csv");
+
+        Assert.Equal(3, items.Count);
+        Assert.Equal("Basmati Rice 5kg", items[0].Name);
+        Assert.Equal("RICE-5KG", items[0].Sku);
+        Assert.Equal("Groceries", items[0].Category);
+        Assert.Equal("Staples & Grains", items[0].SubCategory);
+        Assert.Equal(5m, items[0].LowStockThreshold);
+        Assert.Equal("100630", items[0].HsnSacCode);
+        Assert.False(items[0].IsService);
+        Assert.True(items[0].IsTaxInclusive);
+
+        Assert.Equal("Dairy & Bakery", items[1].Category);
+        Assert.Equal("Butter & Cheese", items[1].SubCategory);
+        Assert.Equal(10m, items[1].LowStockThreshold);
+    }
+
+    [Fact]
     public void PosCartLine_WithDiscount_CalculatesSavingsCorrectly()
     {
         var prod = new Application.Features.Products.ProductDto(

@@ -15,7 +15,8 @@ namespace BillMate.ClientCore.Services;
 
 public sealed class ClientSessionState
 {
-    public string ServerBaseUrl { get; set; } = "http://localhost:5050";
+    public string ServerBaseUrl { get; set; } = "http://localhost:5051";
+    public string? ShopCode { get; set; }
     public Guid DeviceId { get; set; } = Guid.NewGuid();
     public AuthResponse? CurrentAuth { get; set; }
     public string SellerStateCode { get; set; } = "27";
@@ -33,11 +34,12 @@ public sealed class BearerAuthHandler : DelegatingHandler
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         var path = request.RequestUri?.AbsolutePath ?? string.Empty;
-        var isAuthEndpoint = path.StartsWith("/api/v1/auth/", StringComparison.OrdinalIgnoreCase);
+        var isAuthEndpoint = path.StartsWith("/api/v1/auth/", StringComparison.OrdinalIgnoreCase) &&
+                             !path.Equals("/api/v1/auth/users", StringComparison.OrdinalIgnoreCase);
 
         if (!isAuthEndpoint && string.IsNullOrWhiteSpace(_session.CurrentAuth?.AccessToken))
         {
-            await TryAutoLoginAsync(cancellationToken);
+            await TryRefreshSessionAsync(cancellationToken);
         }
 
         if (!string.IsNullOrWhiteSpace(_session.CurrentAuth?.AccessToken))
@@ -46,14 +48,19 @@ public sealed class BearerAuthHandler : DelegatingHandler
         }
         else if (!isAuthEndpoint)
         {
-            throw new HttpRequestException("BillMate API is starting up or unreachable. Please tap Retry once server finishes initializing.", null, System.Net.HttpStatusCode.ServiceUnavailable);
+            throw new HttpRequestException("Please sign in to your shop account to continue.", null, System.Net.HttpStatusCode.Unauthorized);
+        }
+
+        if (request.Content is not null)
+        {
+            await request.Content.LoadIntoBufferAsync(cancellationToken);
         }
 
         var response = await base.SendAsync(request, cancellationToken);
 
         if (response.StatusCode == System.Net.HttpStatusCode.Unauthorized && !isAuthEndpoint)
         {
-            if (await TryAutoLoginAsync(cancellationToken))
+            if (await TryRefreshSessionAsync(cancellationToken))
             {
                 request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _session.CurrentAuth!.AccessToken);
                 response = await base.SendAsync(request, cancellationToken);
@@ -63,39 +70,40 @@ public sealed class BearerAuthHandler : DelegatingHandler
         return response;
     }
 
-    private async Task<bool> TryAutoLoginAsync(CancellationToken ct)
+    private async Task<bool> TryRefreshSessionAsync(CancellationToken ct)
     {
-        for (var attempt = 0; attempt < 5; attempt++)
-        {
-            try
-            {
-                using var client = new HttpClient { BaseAddress = new Uri(_session.ServerBaseUrl), Timeout = TimeSpan.FromSeconds(15) };
-                var content = new StringContent(
-                    System.Text.Json.JsonSerializer.Serialize(new { email = "admin@billmate.local", password = "ChangeMe@123" }),
-                    System.Text.Encoding.UTF8,
-                    "application/json");
+        var refreshToken = _session.CurrentAuth?.RefreshToken;
+        if (string.IsNullOrWhiteSpace(refreshToken))
+            return false;
 
-                var res = await client.PostAsync("/api/v1/auth/login", content, ct);
-                if (res.IsSuccessStatusCode)
-                {
-                    var json = await res.Content.ReadAsStringAsync(ct);
-                    var auth = System.Text.Json.JsonSerializer.Deserialize<AuthResponse>(json, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
-                    if (auth != null)
-                    {
-                        _session.CurrentAuth = auth;
-                        return true;
-                    }
-                }
-            }
-            catch
-            {
-                if (attempt < 4)
-                {
-                    try { await Task.Delay(800, ct); } catch { break; }
-                }
-            }
+        try
+        {
+            using var client = new HttpClient { BaseAddress = new Uri(_session.ServerBaseUrl), Timeout = TimeSpan.FromSeconds(15) };
+            var content = new StringContent(
+                System.Text.Json.JsonSerializer.Serialize(new { refreshToken }),
+                System.Text.Encoding.UTF8,
+                "application/json");
+
+            var res = await client.PostAsync("/api/v1/auth/refresh", content, ct);
+            if (!res.IsSuccessStatusCode)
+                return false;
+
+            var json = await res.Content.ReadAsStringAsync(ct);
+            var auth = System.Text.Json.JsonSerializer.Deserialize<AuthResponse>(
+                json,
+                new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+            if (auth is null)
+                return false;
+
+            _session.CurrentAuth = auth;
+            _session.ShopCode = auth.ShopCode ?? _session.ShopCode;
+            _session.BusinessName = auth.BusinessName ?? _session.BusinessName;
+            return true;
         }
-        return false;
+        catch
+        {
+            return false;
+        }
     }
 }
 
@@ -184,19 +192,31 @@ public static class ClientCoreDependencyInjection
         WhiteLabelConfig? whiteLabel = null)
     {
         services.AddSingleton(whiteLabel ?? new WhiteLabelConfig());
-        services.AddSingleton<ClientSessionState>();
+        services.AddSingleton(sp =>
+        {
+            var wl = sp.GetRequiredService<WhiteLabelConfig>();
+            return new ClientSessionState
+            {
+                ServerBaseUrl = string.IsNullOrWhiteSpace(wl.ServerBaseUrl) ? "http://localhost:5051" : wl.ServerBaseUrl.TrimEnd('/'),
+                BusinessName = wl.BusinessName,
+                SellerStateCode = wl.StateCode
+            };
+        });
         services.AddSingleton(_ => new OfflineLocalStore(sqlitePath));
         services.AddTransient<BearerAuthHandler>();
         services.AddSingleton<SignalRSyncClient>();
+        services.AddSingleton<IDriveOAuthService, LoopbackDriveOAuthService>();
         services.AddTransient<OfflineSyncCoordinator>();
         services.AddTransient<PosViewModel>();
         services.AddTransient<DashboardViewModel>();
         services.AddTransient<InvoicesViewModel>();
         services.AddTransient<RestoreWizardViewModel>();
         services.AddTransient<PinLoginViewModel>();
+        services.AddTransient<ShopLoginViewModel>();
         services.AddTransient<InventoryViewModel>();
         services.AddTransient<ReportsViewModel>();
         services.AddTransient<KhataViewModel>();
+        services.AddTransient<PurchasesViewModel>();
 
         services.AddRefitClient<IBillMateApi>()
             .ConfigureHttpClient((sp, client) =>

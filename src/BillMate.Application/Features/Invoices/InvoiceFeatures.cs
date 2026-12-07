@@ -35,11 +35,24 @@ public sealed record CreateInvoiceCommand(
     string? VehicleNumber = null,
     string? Notes = null) : ICommand<InvoiceDto>;
 
+[RequirePermission("invoices.create")]
+public sealed record UpdateInvoiceCommand(
+    Guid InvoiceId,
+    IReadOnlyList<CreateInvoiceLineInput> Items,
+    Guid? CustomerId = null,
+    string? PlaceOfSupplyCode = null,
+    string? Notes = null) : ICommand<InvoiceDto>;
+
 [RequirePermission("invoices.cancel")]
 public sealed record CancelInvoiceCommand(Guid InvoiceId, string Reason) : ICommand<CreditNoteDto>;
 
+[RequirePermission("invoices.create")]
+public sealed record ConvertQuotationToInvoiceCommand(Guid QuotationId) : ICommand<InvoiceDto>;
+
+[RequirePermission("invoices.create")]
 public sealed record GetInvoiceByIdQuery(Guid InvoiceId) : IQuery<InvoiceDto>;
 
+[RequirePermission("invoices.create")]
 public sealed record GetInvoicesQuery(
     DateTimeOffset? FromUtc = null,
     DateTimeOffset? ToUtc = null,
@@ -88,7 +101,8 @@ public sealed record InvoiceDto(
     decimal AmountPaid,
     decimal AmountDue,
     string AmountInWords,
-    IReadOnlyList<InvoiceItemDto> Items);
+    IReadOnlyList<InvoiceItemDto> Items,
+    string? Notes = null);
 
 public sealed record InvoiceSummaryDto(
     Guid Id,
@@ -126,7 +140,9 @@ public sealed class CreateInvoiceValidator : AbstractValidator<CreateInvoiceComm
 
 internal sealed class InvoiceHandlers :
     IRequestHandler<CreateInvoiceCommand, InvoiceDto>,
+    IRequestHandler<UpdateInvoiceCommand, InvoiceDto>,
     IRequestHandler<CancelInvoiceCommand, CreditNoteDto>,
+    IRequestHandler<ConvertQuotationToInvoiceCommand, InvoiceDto>,
     IRequestHandler<GetInvoiceByIdQuery, InvoiceDto>,
     IRequestHandler<GetInvoicesQuery, IReadOnlyList<InvoiceSummaryDto>>
 {
@@ -251,6 +267,12 @@ internal sealed class InvoiceHandlers :
             {
                 foreach (var pay in request.Payments)
                 {
+                    // PaymentMode.Credit is Udhaar (deferred credit), not an immediate payment received.
+                    if (pay.PaymentMode == PaymentMode.Credit)
+                    {
+                        continue;
+                    }
+
                     invoice.RecordPayment(userId, pay.PaymentMode, pay.Amount, pay.ReferenceNumber);
                 }
             }
@@ -287,15 +309,148 @@ internal sealed class InvoiceHandlers :
         return Map(invoice);
     }
 
-    public async Task<CreditNoteDto> Handle(CancelInvoiceCommand request, CancellationToken ct)
+    public async Task<InvoiceDto> Handle(UpdateInvoiceCommand request, CancellationToken ct)
     {
         var businessId = _currentUser.BusinessId ?? throw new UnauthorizedAppException("AUTH_003", "Missing business context.");
         var userId = _currentUser.UserId ?? throw new UnauthorizedAppException("AUTH_003", "Missing user context.");
+
+        if (request.Items.Count == 0)
+            throw new Domain.Exceptions.DomainException("BILL_004", "Invoice must have at least one line item.");
 
         var invoice = await _db.Invoices
             .Include(i => i.Items)
             .FirstOrDefaultAsync(i => i.Id == request.InvoiceId && i.BusinessId == businessId, ct)
             ?? throw new NotFoundException("BILL_001", "Invoice not found.");
+
+        var business = await _db.Businesses.FirstOrDefaultAsync(b => b.Id == businessId, ct)
+            ?? throw new NotFoundException("BUS_001", "Business profile not found.");
+
+        var oldCustomerId = invoice.CustomerId;
+        var oldAmountDue = invoice.AmountDue;
+        var oldGrandTotal = invoice.GrandTotal;
+        var tracksStockAndCredit = invoice.Status is not (InvoiceStatus.Draft or InvoiceStatus.Hold)
+            && invoice.InvoiceType is InvoiceType.TaxInvoice or InvoiceType.BillOfSupply;
+
+        Customer? newCustomer = null;
+        if (request.CustomerId.HasValue)
+        {
+            newCustomer = await _db.Customers.FirstOrDefaultAsync(c => c.Id == request.CustomerId.Value && c.BusinessId == businessId, ct)
+                ?? throw new NotFoundException("CRM_004", "Customer not found.");
+        }
+
+        var allProductIds = invoice.Items.Select(i => i.ProductId)
+            .Concat(request.Items.Select(i => i.ProductId))
+            .Distinct()
+            .ToArray();
+        var products = await _db.Products
+            .Include(p => p.TaxSlab)
+            .Where(p => p.BusinessId == businessId && allProductIds.Contains(p.Id))
+            .ToDictionaryAsync(p => p.Id, ct);
+
+        if (tracksStockAndCredit)
+        {
+            foreach (var oldItem in invoice.Items)
+            {
+                if (products.TryGetValue(oldItem.ProductId, out var oldProd) && !oldProd.IsService)
+                {
+                    var bal = oldProd.AddStock(oldItem.Quantity);
+                    _db.StockMovements.Add(StockMovement.Create(
+                        businessId, oldProd.Id, StockMovementType.AdjustmentAdd, oldItem.Quantity, bal, userId,
+                        "INVOICE_EDIT", invoice.Id, $"Reverted on edit of {invoice.InvoiceNumber}"));
+                }
+            }
+        }
+
+        var placeOfSupply = !string.IsNullOrWhiteSpace(request.PlaceOfSupplyCode)
+            ? request.PlaceOfSupplyCode.Trim()
+            : newCustomer?.StateCode ?? business.StateCode;
+
+        _db.InvoiceItems.RemoveRange(invoice.Items);
+        invoice.BeginRevision(newCustomer?.Id, business.StateCode, placeOfSupply, request.Notes);
+
+        foreach (var line in request.Items)
+        {
+            if (!products.TryGetValue(line.ProductId, out var product))
+                throw new NotFoundException("INV_001", $"Product '{line.ProductId}' not found.");
+
+            var unitPrice = line.CustomUnitPrice ?? product.SellingPrice;
+            var slab = product.TaxSlab ?? throw new NotFoundException("TAX_001", "Product tax slab missing.");
+
+            var added = invoice.AddRevisionItem(
+                productId: product.Id,
+                itemName: product.Name,
+                unit: product.Unit,
+                quantity: line.Quantity,
+                unitPrice: unitPrice,
+                discountAmount: line.DiscountAmount,
+                gstRatePercent: slab.TotalRate,
+                cessRatePercent: slab.CessRate,
+                isTaxInclusive: product.IsTaxInclusive,
+                hsnSacCode: product.HsnSacCode);
+            _db.InvoiceItems.Add(added);
+
+            if (tracksStockAndCredit && !product.IsService)
+            {
+                var bal = product.DeductStock(line.Quantity);
+                _db.StockMovements.Add(StockMovement.Create(
+                    businessId, product.Id, StockMovementType.Sale, -line.Quantity, bal, userId,
+                    "INVOICE_EDIT", invoice.Id, $"Updated {invoice.InvoiceNumber}"));
+            }
+        }
+
+        invoice.CompleteRevision();
+
+        if (tracksStockAndCredit)
+        {
+            if (oldCustomerId.HasValue && oldAmountDue > 0m)
+            {
+                var oldCust = oldCustomerId == newCustomer?.Id
+                    ? newCustomer
+                    : await _db.Customers.FirstOrDefaultAsync(c => c.Id == oldCustomerId.Value && c.BusinessId == businessId, ct);
+                oldCust?.RecordPayment(oldAmountDue);
+            }
+
+            if (newCustomer is not null && invoice.AmountDue > 0m)
+            {
+                newCustomer.AddCreditSale(invoice.AmountDue);
+            }
+
+            if (newCustomer is not null)
+            {
+                var oldEarned = oldCustomerId == newCustomer.Id ? (int)Math.Floor(oldGrandTotal / 100m) : 0;
+                var newEarned = (int)Math.Floor(invoice.GrandTotal / 100m);
+                var loyaltyDelta = newEarned - oldEarned;
+                if (loyaltyDelta > 0)
+                {
+                    newCustomer.EarnLoyaltyPoints(loyaltyDelta);
+                    _db.LoyaltyTransactions.Add(LoyaltyTransaction.Create(
+                        businessId, newCustomer.Id, loyaltyDelta, newCustomer.LoyaltyPoints, "EARN_ADJUST", invoice.Id, $"Adjusted on edit of {invoice.InvoiceNumber}"));
+                }
+            }
+        }
+
+        await _db.SaveChangesAsync(ct);
+        return Map(invoice);
+    }
+
+    public async Task<CreditNoteDto> Handle(CancelInvoiceCommand request, CancellationToken ct)
+    {
+        var businessId = _currentUser.BusinessId ?? throw new UnauthorizedAppException("AUTH_003", "Missing business context.");
+        var userId = _currentUser.UserId ?? throw new UnauthorizedAppException("AUTH_003", "Missing user context.");
+
+        await _db.AcquireBusinessInvoiceLockAsync(businessId, ct);
+
+        var invoice = await _db.Invoices
+            .Include(i => i.Items)
+            .FirstOrDefaultAsync(i => i.Id == request.InvoiceId && i.BusinessId == businessId, ct)
+            ?? throw new NotFoundException("BILL_001", "Invoice not found.");
+
+        if (invoice.Status is InvoiceStatus.Draft or InvoiceStatus.Hold)
+        {
+            invoice.Discard();
+            await _db.SaveChangesAsync(ct);
+            return new CreditNoteDto(Guid.Empty, invoice.Id, "DISCARDED", request.Reason, 0m, DateTimeOffset.UtcNow);
+        }
 
         var fy = FinancialYear.FromDate(DateTimeOffset.UtcNow);
         var cnCount = await _db.CreditNotes.IgnoreQueryFilters()
@@ -305,27 +460,30 @@ internal sealed class InvoiceHandlers :
         var creditNote = invoice.Cancel(request.Reason, cnNumber);
         _db.CreditNotes.Add(creditNote);
 
-        // Reverse stock movements for goods
-        var productIds = invoice.Items.Select(i => i.ProductId).Distinct().ToArray();
-        var products = await _db.Products
-            .Where(p => p.BusinessId == businessId && productIds.Contains(p.Id))
-            .ToDictionaryAsync(p => p.Id, ct);
-
-        foreach (var item in invoice.Items)
+        // Reverse stock movements only for goods on stock-deducting invoice types
+        if (invoice.InvoiceType is InvoiceType.TaxInvoice or InvoiceType.BillOfSupply)
         {
-            if (products.TryGetValue(item.ProductId, out var product) && !product.IsService)
+            var productIds = invoice.Items.Select(i => i.ProductId).Distinct().ToArray();
+            var products = await _db.Products
+                .Where(p => p.BusinessId == businessId && productIds.Contains(p.Id))
+                .ToDictionaryAsync(p => p.Id, ct);
+
+            foreach (var item in invoice.Items)
             {
-                var balanceAfter = product.AddStock(item.Quantity);
-                _db.StockMovements.Add(StockMovement.Create(
-                    businessId,
-                    product.Id,
-                    StockMovementType.SaleReturn,
-                    item.Quantity,
-                    balanceAfter,
-                    userId,
-                    "CREDIT_NOTE",
-                    creditNote.Id,
-                    $"Cancelled {invoice.InvoiceNumber}: {request.Reason}"));
+                if (products.TryGetValue(item.ProductId, out var product) && !product.IsService)
+                {
+                    var balanceAfter = product.AddStock(item.Quantity);
+                    _db.StockMovements.Add(StockMovement.Create(
+                        businessId,
+                        product.Id,
+                        StockMovementType.SaleReturn,
+                        item.Quantity,
+                        balanceAfter,
+                        userId,
+                        "CREDIT_NOTE",
+                        creditNote.Id,
+                        $"Cancelled {invoice.InvoiceNumber}: {request.Reason}"));
+                }
             }
         }
 
@@ -349,6 +507,33 @@ internal sealed class InvoiceHandlers :
             ?? throw new NotFoundException("BILL_001", "Invoice not found.");
 
         return Map(invoice);
+    }
+
+    public async Task<InvoiceDto> Handle(ConvertQuotationToInvoiceCommand request, CancellationToken ct)
+    {
+        var businessId = _currentUser.BusinessId ?? throw new UnauthorizedAppException("AUTH_003", "Missing business context.");
+        var quote = await _db.Invoices
+            .AsNoTracking()
+            .Include(i => i.Items)
+            .FirstOrDefaultAsync(i => i.Id == request.QuotationId && i.BusinessId == businessId, ct)
+            ?? throw new NotFoundException("BILL_001", "Quotation not found.");
+
+        if (quote.InvoiceType != InvoiceType.Quotation)
+            throw new Domain.Exceptions.DomainException("BILL_005", "Only quotations can be converted to a tax invoice.");
+        if (quote.Status == InvoiceStatus.Cancelled)
+            throw new Domain.Exceptions.DomainException("BILL_008", "Cancelled quotations cannot be converted.");
+
+        var cmd = new CreateInvoiceCommand(
+            IdempotencyKey: quote.Id,
+            Items: quote.Items.Select(it => new CreateInvoiceLineInput(it.ProductId, it.Quantity, it.UnitPrice, it.DiscountAmount)).ToArray(),
+            CustomerId: quote.CustomerId,
+            PlaceOfSupplyCode: quote.PlaceOfSupplyCode,
+            InvoiceType: InvoiceType.TaxInvoice,
+            IsHold: false,
+            IsReverseCharge: quote.IsReverseCharge,
+            Notes: $"Converted from {quote.InvoiceNumber}");
+
+        return await Handle(cmd, ct);
     }
 
     public async Task<IReadOnlyList<InvoiceSummaryDto>> Handle(GetInvoicesQuery request, CancellationToken ct)
@@ -417,5 +602,6 @@ internal sealed class InvoiceHandlers :
             it.IgstRate,
             it.IgstAmount,
             it.CessAmount,
-            it.LineTotal)).ToArray());
+            it.LineTotal)).ToArray(),
+        i.Notes);
 }

@@ -27,7 +27,10 @@ public abstract partial class StatefulViewModelBase : ObservableObject
     private string? _errorMessage;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasToastMessage))]
     private string? _toastMessage;
+
+    public bool HasToastMessage => !string.IsNullOrWhiteSpace(ToastMessage);
 
     public bool IsIdeal => !IsLoading && !HasError && !IsEmpty;
 

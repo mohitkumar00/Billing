@@ -2,6 +2,8 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.Json.Serialization;
+using BillMate.Application.Common.Interfaces;
 using BillMate.Application.Features.Auth;
 using BillMate.Application.Features.Invoices;
 using BillMate.Application.Features.Parties;
@@ -20,7 +22,10 @@ namespace BillMate.Api.Integration.Tests;
 
 public sealed class ApiEndToEndTests : IAsyncLifetime
 {
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
+    {
+        Converters = { new JsonStringEnumConverter() }
+    };
 
     private readonly PostgreSqlContainer _postgres = new PostgreSqlBuilder("postgres:16-alpine")
         .WithDatabase("billmate_api_test")
@@ -40,7 +45,6 @@ public sealed class ApiEndToEndTests : IAsyncLifetime
             {
                 builder.UseEnvironment("Development");
                 builder.UseSetting("ConnectionStrings:DefaultConnection", _postgres.GetConnectionString());
-                builder.UseSetting("Hangfire:Enabled", "false");
                 builder.UseSetting("Database:AutoMigrateOnStartup", "true");
                 builder.UseSetting("Database:SeedDefaultsOnStartup", "true");
             });
@@ -83,6 +87,7 @@ public sealed class ApiEndToEndTests : IAsyncLifetime
         Guid slab18Id;
         using (var scope = _factory.Services.CreateScope())
         {
+            using var _ = scope.ServiceProvider.GetRequiredService<ITenantContext>().BeginBypass();
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
             slab18Id = (await db.TaxSlabs.FirstAsync(s => s.TotalRate == 18m)).Id;
         }
@@ -151,6 +156,7 @@ public sealed class ApiEndToEndTests : IAsyncLifetime
         Guid slab5Id;
         using (var scope = _factory.Services.CreateScope())
         {
+            using var _ = scope.ServiceProvider.GetRequiredService<ITenantContext>().BeginBypass();
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
             slab5Id = (await db.TaxSlabs.FirstAsync(s => s.TotalRate == 5m)).Id;
         }

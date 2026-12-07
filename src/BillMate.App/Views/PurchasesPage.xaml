@@ -1,0 +1,240 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:vm="clr-namespace:BillMate.ClientCore.ViewModels;assembly=BillMate.ClientCore"
+             xmlns:party="clr-namespace:BillMate.Application.Features.Parties;assembly=BillMate.Application"
+             xmlns:controls="clr-namespace:BillMate.App.Controls"
+             x:Class="BillMate.App.Views.PurchasesPage"
+             x:DataType="vm:PurchasesViewModel"
+             BackgroundColor="{AppThemeBinding Light={StaticResource SurfaceBaseLight}, Dark={StaticResource SurfaceBaseDark}}"
+             Shell.NavBarIsVisible="False"
+             Title="Purchases &amp; Vendors">
+
+    <Grid RowDefinitions="Auto,Auto,*,Auto">
+        <controls:AppNavBar Grid.Row="0" ActiveTab="Purchases" />
+
+        <Grid Grid.Row="1" ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="10" Padding="16,8">
+            <VerticalStackLayout Grid.Column="0">
+                <Label Text="Vendor Purchases &amp; Bills" Style="{StaticResource PageTitleStyle}" />
+                <Label Text="Record supplier purchases, receive stock, and track full or partial payments." FontSize="12" TextColor="#94A3B8" />
+            </VerticalStackLayout>
+            <Button Grid.Column="1" Text="+ Add Vendor" BackgroundColor="#27272A" TextColor="#E2E8F0" CornerRadius="8" Padding="14,8"
+                    Clicked="OnOpenAddSupplierClicked" />
+            <Button Grid.Column="2" Text="+ New Purchase Bill" Style="{StaticResource PrimaryActionButton}" Padding="16,8"
+                    Clicked="OnOpenCreatePoClicked" />
+            <Button Grid.Column="3" Text="↻ Refresh" BackgroundColor="#27272A" TextColor="#38BDF8" CornerRadius="8" Padding="12,8"
+                    Command="{Binding LoadCommand}" />
+        </Grid>
+
+        <CollectionView Grid.Row="2" ItemsSource="{Binding PurchaseOrders}" Margin="16,4">
+            <CollectionView.ItemTemplate>
+                <DataTemplate x:DataType="party:PurchaseOrderDto">
+                    <Border Style="{StaticResource BentoCardBorder}" Margin="0,0,0,10" Padding="14">
+                        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="16">
+                            <VerticalStackLayout Grid.Column="0" Spacing="4">
+                                <HorizontalStackLayout Spacing="10">
+                                    <Label Text="{Binding PoNumber}" FontSize="15" FontAttributes="Bold" TextColor="#FFFFFF" />
+                                    <Label Text="{Binding SupplierName}" FontSize="14" TextColor="#38BDF8" />
+                                    <Label Text="{Binding Status}" FontSize="12" TextColor="#A1A1AA" />
+                                </HorizontalStackLayout>
+                                <Label Text="{Binding OrderDate, StringFormat='Order Date: {0:dd MMM yyyy}'}" FontSize="12" TextColor="#94A3B8" />
+                            </VerticalStackLayout>
+
+                            <VerticalStackLayout Grid.Column="1" HorizontalOptions="End" Spacing="2">
+                                <Label Text="{Binding GrandTotal, StringFormat='Total: ₹{0:N2}'}" FontSize="14" FontAttributes="Bold" TextColor="#FFFFFF" HorizontalTextAlignment="End" />
+                                <Label Text="{Binding AmountPaid, StringFormat='Paid: ₹{0:N2}'}" FontSize="12" TextColor="#4ADE80" HorizontalTextAlignment="End" />
+                                <Label Text="{Binding AmountDue, StringFormat='Due: ₹{0:N2}'}" FontSize="12" TextColor="#F87171" HorizontalTextAlignment="End" />
+                            </VerticalStackLayout>
+
+                            <VerticalStackLayout Grid.Column="2" VerticalOptions="Center" Spacing="6">
+                                <Label Text="{Binding PaymentStatus}" FontSize="12" FontAttributes="Bold" TextColor="#FBBF24" HorizontalTextAlignment="Center" />
+                                <Button Text="Receive &amp; Pay" Style="{StaticResource PrimaryActionButton}" HeightRequest="34" Padding="12,0" FontSize="12"
+                                        IsVisible="{Binding CanReceive}"
+                                        Command="{Binding Source={RelativeSource AncestorType={x:Type ContentPage}}, Path=BindingContext.OpenReceiveModalCommand}"
+                                        CommandParameter="{Binding .}" />
+                                <HorizontalStackLayout Spacing="6" HorizontalOptions="Center">
+                                    <Button Text="✏️ Edit" BackgroundColor="#D97706" TextColor="#FFFFFF" HeightRequest="30" Padding="10,0" FontSize="11" CornerRadius="6"
+                                            IsVisible="{Binding CanEdit}"
+                                            Command="{Binding Source={RelativeSource AncestorType={x:Type ContentPage}}, Path=BindingContext.OpenEditPoModalCommand}"
+                                            CommandParameter="{Binding .}" />
+                                    <Button Text="✕ Cancel" BackgroundColor="#991B1B" TextColor="#FEE2E2" HeightRequest="30" Padding="10,0" FontSize="11" CornerRadius="6"
+                                            IsVisible="{Binding CanCancel}"
+                                            Clicked="OnCancelPoClicked" CommandParameter="{Binding .}" />
+                                </HorizontalStackLayout>
+                                <Button Text="📄 View Bill" BackgroundColor="#27272A" TextColor="#38BDF8" HeightRequest="30" Padding="10,0" FontSize="11"
+                                        IsVisible="{Binding BillDocumentPath, Converter={StaticResource IsNotNullConverter}}"
+                                        Clicked="OnViewBillClicked" CommandParameter="{Binding .}" />
+                            </VerticalStackLayout>
+                        </Grid>
+                    </Border>
+                </DataTemplate>
+            </CollectionView.ItemTemplate>
+        </CollectionView>
+
+        <Label Grid.Row="3" Text="{Binding ToastMessage}" TextColor="#4ADE80" Margin="16,6" FontSize="13" FontAttributes="Bold" />
+
+        <!-- Add Vendor Modal -->
+        <Grid Grid.RowSpan="4" IsVisible="{Binding IsAddSupplierOpen}" BackgroundColor="#B0000000">
+            <Border Style="{StaticResource BentoCardBorder}" WidthRequest="380" HorizontalOptions="Center" VerticalOptions="Center" BackgroundColor="#18181B" Padding="20">
+                <VerticalStackLayout Spacing="12">
+                    <Label Text="Add Vendor / Supplier" FontSize="16" FontAttributes="Bold" TextColor="#FFFFFF" />
+                    <Entry Text="{Binding NewSupplierName}" Placeholder="Vendor Name *" HeightRequest="44" />
+                    <Entry Text="{Binding NewSupplierPhone}" Placeholder="Phone *" Keyboard="Telephone" HeightRequest="44" />
+                    <Entry Text="{Binding NewSupplierGstin}" Placeholder="GSTIN (optional)" HeightRequest="44" />
+                    <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
+                        <Button Grid.Column="0" Text="Cancel" BackgroundColor="#27272A" TextColor="#FAFAFA" Clicked="OnCloseAddSupplierClicked" />
+                        <Button Grid.Column="1" Text="Save Vendor" Style="{StaticResource PrimaryActionButton}" Command="{Binding CreateSupplierCommand}" />
+                    </Grid>
+                </VerticalStackLayout>
+            </Border>
+        </Grid>
+
+        <!-- Create PO Modal -->
+        <Grid Grid.RowSpan="4" IsVisible="{Binding IsCreatePoModalOpen}" BackgroundColor="#B0000000">
+            <Border Style="{StaticResource BentoCardBorder}" WidthRequest="600" HorizontalOptions="Center" VerticalOptions="Center" BackgroundColor="#18181B" Padding="20">
+                <ScrollView MaximumHeightRequest="620">
+                    <VerticalStackLayout Spacing="10">
+                        <Label Text="{Binding PoModalTitle}" FontSize="16" FontAttributes="Bold" TextColor="#FFFFFF" />
+
+                        <VerticalStackLayout Spacing="4">
+                            <Label Text="Select Vendor *" FontSize="12" FontAttributes="Bold" TextColor="#94A3B8" />
+                            <Picker Title="Select Vendor" ItemsSource="{Binding Suppliers}" ItemDisplayBinding="{Binding Name}" SelectedItem="{Binding SelectedSupplier}" />
+                        </VerticalStackLayout>
+
+                        <Grid ColumnDefinitions="2*,*,*,*" ColumnSpacing="8">
+                            <VerticalStackLayout Grid.Column="0" Spacing="4">
+                                <Label Text="Product *" FontSize="12" FontAttributes="Bold" TextColor="#94A3B8" />
+                                <Picker Title="Choose product" ItemsSource="{Binding AvailableProducts}" ItemDisplayBinding="{Binding Name}" SelectedItem="{Binding DraftProduct}" />
+                            </VerticalStackLayout>
+                            <VerticalStackLayout Grid.Column="1" Spacing="4">
+                                <Label Text="Qty *" FontSize="12" FontAttributes="Bold" TextColor="#94A3B8" />
+                                <Entry Text="{Binding DraftQty}" Placeholder="1" Keyboard="Numeric" HeightRequest="44" />
+                            </VerticalStackLayout>
+                            <VerticalStackLayout Grid.Column="2" Spacing="4">
+                                <Label Text="Unit Cost (₹) *" FontSize="12" FontAttributes="Bold" TextColor="#94A3B8" />
+                                <Entry Text="{Binding DraftUnitCost}" Placeholder="0.00" Keyboard="Numeric" HeightRequest="44" />
+                            </VerticalStackLayout>
+                            <VerticalStackLayout Grid.Column="3" Spacing="4">
+                                <Label Text="Tax (₹)" FontSize="12" FontAttributes="Bold" TextColor="#94A3B8" />
+                                <Entry Text="{Binding DraftTaxAmount}" Placeholder="0.00" Keyboard="Numeric" HeightRequest="44" />
+                            </VerticalStackLayout>
+                        </Grid>
+
+                        <Button Text="+ Add Line Item" BackgroundColor="#27272A" TextColor="#38BDF8" FontAttributes="Bold" Command="{Binding AddDraftLineCommand}" />
+
+                        <!-- Added Line Items List (BindableLayout renders reliably inside modal) -->
+                        <Border BackgroundColor="#09090B" Stroke="#27272A" StrokeThickness="1" StrokeShape="RoundRectangle 8" Padding="8" MinimumHeightRequest="44">
+                            <VerticalStackLayout Spacing="6" BindableLayout.ItemsSource="{Binding DraftLines}">
+                                <BindableLayout.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:PoDraftLine">
+                                        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="10" Padding="4,2">
+                                            <VerticalStackLayout Grid.Column="0" VerticalOptions="Center">
+                                                <Label Text="{Binding ProductName}" FontSize="13" FontAttributes="Bold" TextColor="#FFFFFF" />
+                                                <Label FontSize="11" TextColor="#94A3B8">
+                                                    <Label.Text>
+                                                        <MultiBinding StringFormat="{}{0:0.##} × ₹{1:N2} + Tax ₹{2:N2}">
+                                                            <Binding Path="Qty" />
+                                                            <Binding Path="UnitCost" />
+                                                            <Binding Path="TaxAmount" />
+                                                        </MultiBinding>
+                                                    </Label.Text>
+                                                </Label>
+                                            </VerticalStackLayout>
+                                            <Label Grid.Column="1" Text="{Binding LineTotal, StringFormat='₹{0:N2}'}" FontSize="13" FontAttributes="Bold" TextColor="#4ADE80" VerticalOptions="Center" />
+                                            <Button Grid.Column="2" Text="✕" BackgroundColor="Transparent" TextColor="#F87171" WidthRequest="34" HeightRequest="34"
+                                                    Command="{Binding Source={RelativeSource AncestorType={x:Type ContentPage}}, Path=BindingContext.RemoveDraftLineCommand}"
+                                                    CommandParameter="{Binding .}" />
+                                        </Grid>
+                                    </DataTemplate>
+                                </BindableLayout.ItemTemplate>
+                            </VerticalStackLayout>
+                        </Border>
+
+                        <Label Text="{Binding DraftGrandTotal, StringFormat='Estimated Total: ₹{0:N2}'}" FontSize="15" FontAttributes="Bold" TextColor="#4ADE80" />
+
+                        <VerticalStackLayout Spacing="4">
+                            <Label Text="Attach Vendor Bill (PDF or Image, optional)" FontSize="12" FontAttributes="Bold" TextColor="#94A3B8" />
+                            <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="8">
+                                <Button Grid.Column="0" Text="📎 Choose PDF / Image" BackgroundColor="#27272A" TextColor="#E2E8F0" Padding="12,8" CornerRadius="8"
+                                        Clicked="OnPickBillFileClicked" />
+                                <Button Grid.Column="1" Text="✨ Auto-Scan Bill" BackgroundColor="#0284C7" TextColor="#FFFFFF" FontAttributes="Bold" Padding="12,8" CornerRadius="8"
+                                        IsVisible="{Binding HasDraftBillFile}"
+                                        Command="{Binding ScanAttachedBillCommand}" />
+                                <Label Grid.Column="2" Text="{Binding DraftBillFileName, TargetNullValue='No file selected'}" TextColor="#38BDF8" FontSize="12" VerticalOptions="Center" LineBreakMode="TailTruncation" />
+                            </Grid>
+                            <Label Text="{Binding ScanStatusMessage}" IsVisible="{Binding ScanStatusMessage, Converter={StaticResource IsNotNullConverter}}"
+                                   FontSize="12" TextColor="#FBBF24" FontAttributes="Bold" />
+                        </VerticalStackLayout>
+
+                        <!-- Unmatched Scanned Items Review -->
+                        <Border IsVisible="{Binding HasUnmatchedLines}" BackgroundColor="#1F1612" Stroke="#F59E0B" StrokeThickness="1" StrokeShape="RoundRectangle 8" Padding="10">
+                            <VerticalStackLayout Spacing="8">
+                                <Label Text="⚠ Unmatched Scanned Items (Map or Quick-Create)" FontSize="12" FontAttributes="Bold" TextColor="#FBBF24" />
+                                <VerticalStackLayout Spacing="6" BindableLayout.ItemsSource="{Binding UnmatchedLines}">
+                                    <BindableLayout.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:UnmatchedScannedLine">
+                                            <Grid ColumnDefinitions="*,160,Auto,Auto,Auto" ColumnSpacing="6">
+                                                <VerticalStackLayout Grid.Column="0" VerticalOptions="Center">
+                                                    <Label Text="{Binding ExtractedName}" FontSize="12" FontAttributes="Bold" TextColor="#FFFFFF" />
+                                                    <Label FontSize="11" TextColor="#94A3B8">
+                                                        <Label.Text>
+                                                            <MultiBinding StringFormat="Qty {0:0.##} @ ₹{1:N2}">
+                                                                <Binding Path="Quantity" />
+                                                                <Binding Path="UnitCost" />
+                                                            </MultiBinding>
+                                                        </Label.Text>
+                                                    </Label>
+                                                </VerticalStackLayout>
+                                                <Picker Grid.Column="1" Title="Map product"
+                                                        ItemsSource="{Binding Source={RelativeSource AncestorType={x:Type ContentPage}}, Path=BindingContext.AvailableProducts}"
+                                                        ItemDisplayBinding="{Binding Name}"
+                                                        SelectedItem="{Binding SelectedProduct}" />
+                                                <Button Grid.Column="2" Text="Map" BackgroundColor="#2563EB" TextColor="#FFFFFF" FontSize="11" Padding="8,4" HeightRequest="32"
+                                                        Command="{Binding Source={RelativeSource AncestorType={x:Type ContentPage}}, Path=BindingContext.MapUnmatchedLineCommand}"
+                                                        CommandParameter="{Binding .}" />
+                                                <Button Grid.Column="3" Text="+ Create" BackgroundColor="#059669" TextColor="#FFFFFF" FontSize="11" Padding="8,4" HeightRequest="32"
+                                                        Command="{Binding Source={RelativeSource AncestorType={x:Type ContentPage}}, Path=BindingContext.QuickCreateProductFromLineCommand}"
+                                                        CommandParameter="{Binding .}" />
+                                                <Button Grid.Column="4" Text="✕" BackgroundColor="Transparent" TextColor="#F87171" WidthRequest="30" HeightRequest="32"
+                                                        Command="{Binding Source={RelativeSource AncestorType={x:Type ContentPage}}, Path=BindingContext.DismissUnmatchedLineCommand}"
+                                                        CommandParameter="{Binding .}" />
+                                            </Grid>
+                                        </DataTemplate>
+                                    </BindableLayout.ItemTemplate>
+                                </VerticalStackLayout>
+                            </VerticalStackLayout>
+                        </Border>
+
+                        <VerticalStackLayout Spacing="4">
+                            <Label Text="Notes (optional)" FontSize="12" FontAttributes="Bold" TextColor="#94A3B8" />
+                            <Entry Text="{Binding DraftNotes}" Placeholder="e.g. Monthly stock replenishment" HeightRequest="42" />
+                        </VerticalStackLayout>
+
+                        <Grid ColumnDefinitions="*,*" ColumnSpacing="10" Margin="0,6,0,0">
+                            <Button Grid.Column="0" Text="Cancel" BackgroundColor="#27272A" TextColor="#FAFAFA" Clicked="OnCloseCreatePoClicked" />
+                            <Button Grid.Column="1" Text="{Binding PoModalSubmitText}" Style="{StaticResource PrimaryActionButton}" Command="{Binding CreatePurchaseOrderCommand}" />
+                        </Grid>
+                    </VerticalStackLayout>
+                </ScrollView>
+            </Border>
+        </Grid>
+
+        <!-- Receive & Pay Modal (Full / Partial / Credit) -->
+        <Grid Grid.RowSpan="4" IsVisible="{Binding IsReceiveModalOpen}" BackgroundColor="#B0000000">
+            <Border Style="{StaticResource BentoCardBorder}" WidthRequest="420" HorizontalOptions="Center" VerticalOptions="Center" BackgroundColor="#18181B" Padding="20">
+                <VerticalStackLayout Spacing="12">
+                    <Label Text="Receive Stock &amp; Record Payment" FontSize="16" FontAttributes="Bold" TextColor="#FFFFFF" />
+                    <Label Text="{Binding ReceivingPo.GrandTotal, StringFormat='Bill Grand Total: ₹{0:N2}'}" FontSize="14" TextColor="#38BDF8" />
+                    <Entry Text="{Binding SupplierInvoiceNo}" Placeholder="Vendor Invoice No (optional)" />
+                    <Picker Title="Payment Mode" ItemsSource="{Binding PaymentModes}" SelectedItem="{Binding ReceivePaymentMode}" />
+                    <Entry Text="{Binding ReceivePaidAmount}" Placeholder="Paid Amount ₹ (0 = Credit, less = Partial)" Keyboard="Numeric" />
+                    <Entry Text="{Binding ReceivePaymentReference}" Placeholder="UPI / UTR / Cheque Ref (optional)" />
+                    <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
+                        <Button Grid.Column="0" Text="Cancel" BackgroundColor="#27272A" TextColor="#FAFAFA" Clicked="OnCloseReceiveClicked" />
+                        <Button Grid.Column="1" Text="Confirm Receive" Style="{StaticResource PrimaryActionButton}" Command="{Binding ConfirmReceivePoCommand}" />
+                    </Grid>
+                </VerticalStackLayout>
+            </Border>
+        </Grid>
+    </Grid>
+</ContentPage>

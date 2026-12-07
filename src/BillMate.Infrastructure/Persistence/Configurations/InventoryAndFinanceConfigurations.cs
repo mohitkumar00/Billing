@@ -20,11 +20,37 @@ internal sealed class PurchaseOrderConfiguration : IEntityTypeConfiguration<Purc
         builder.Property(x => x.TaxableAmount).HasColumnName("taxable_amount").HasPrecision(12, 2).IsRequired();
         builder.Property(x => x.TaxTotal).HasColumnName("tax_total").HasPrecision(12, 2).IsRequired();
         builder.Property(x => x.GrandTotal).HasColumnName("grand_total").HasPrecision(12, 2).IsRequired();
+        builder.Property(x => x.AmountPaid).HasColumnName("amount_paid").HasPrecision(12, 2).HasDefaultValue(0m).IsRequired();
+        builder.Property(x => x.AmountDue).HasColumnName("amount_due").HasPrecision(12, 2).HasDefaultValue(0m).IsRequired();
+        builder.Property(x => x.PaymentStatus).HasColumnName("payment_status").HasConversion<string>().HasMaxLength(20).HasDefaultValue(Domain.Enums.PurchasePaymentStatus.Unpaid).IsRequired();
+        builder.Property(x => x.BillDocumentPath).HasColumnName("bill_document_path").HasMaxLength(500);
         builder.Property(x => x.Notes).HasColumnName("notes");
 
         builder.HasIndex(x => new { x.BusinessId, x.PoNumber }).IsUnique();
         builder.HasOne<Supplier>().WithMany().HasForeignKey(x => x.SupplierId).OnDelete(DeleteBehavior.Restrict);
         builder.HasMany(x => x.Items).WithOne().HasForeignKey(i => i.PurchaseOrderId).OnDelete(DeleteBehavior.Restrict);
+    }
+}
+
+internal sealed class SupplierPaymentConfiguration : IEntityTypeConfiguration<SupplierPayment>
+{
+    public void Configure(EntityTypeBuilder<SupplierPayment> builder)
+    {
+        builder.ToTable("supplier_payments", t => t.HasCheckConstraint("chk_supplier_payments_amount_pos", "amount > 0"));
+        builder.ConfigureBaseEntity();
+
+        builder.Property(x => x.SupplierId).HasColumnName("supplier_id").IsRequired();
+        builder.Property(x => x.PurchaseOrderId).HasColumnName("purchase_order_id");
+        builder.Property(x => x.PaymentMode).HasColumnName("payment_mode").HasConversion<string>().HasMaxLength(30).IsRequired();
+        builder.Property(x => x.Amount).HasColumnName("amount").HasPrecision(12, 2).IsRequired();
+        builder.Property(x => x.PaidAt).HasColumnName("paid_at").IsRequired();
+        builder.Property(x => x.ReferenceNumber).HasColumnName("reference_number").HasMaxLength(100);
+        builder.Property(x => x.Notes).HasColumnName("notes");
+        builder.Property(x => x.RecordedByUserId).HasColumnName("recorded_by_user_id").IsRequired();
+
+        builder.HasIndex(x => new { x.BusinessId, x.SupplierId, x.PaidAt });
+        builder.HasOne<Supplier>().WithMany().HasForeignKey(x => x.SupplierId).OnDelete(DeleteBehavior.Restrict);
+        builder.HasOne<PurchaseOrder>().WithMany().HasForeignKey(x => x.PurchaseOrderId).OnDelete(DeleteBehavior.SetNull);
     }
 }
 

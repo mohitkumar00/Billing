@@ -50,10 +50,6 @@
                         FontAttributes="Bold" FontSize="14" CornerRadius="12" MinimumHeightRequest="48" Padding="18,12"
                         Command="{Binding NavigateToPinLoginCommand}" Margin="0,0,10,10"
                         ToolTipProperties.Text="Switch cashier using PIN 1234" />
-                <Button Text="💾  Cloud Backup &amp; Restore" BackgroundColor="#27272A" TextColor="#A1A1AA"
-                        FontAttributes="Bold" FontSize="14" CornerRadius="12" MinimumHeightRequest="48" Padding="18,12"
-                        Command="{Binding NavigateToRestoreCommand}" Margin="0,0,10,10"
-                        ToolTipProperties.Text="Google Drive backup &amp; restore (F8)" />
             </FlexLayout>
 
             <!-- Error Banner State -->

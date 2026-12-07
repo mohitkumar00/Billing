@@ -96,8 +96,10 @@ public class HardwareAndBackupTests
         await conn.OpenAsync();
 
         var interceptor = new AuditableAndAuditLogInterceptor(new NullCurrentUser());
+        var tenantCtx = new UnauthenticatedTenantContext();
+        using var _ = tenantCtx.BeginBypass();
         var opts = new DbContextOptionsBuilder<AppDbContext>().UseSqlite(conn).AddInterceptors(interceptor).Options;
-        await using var db = new AppDbContext(opts);
+        await using var db = new AppDbContext(opts, tenantCtx);
         await db.Database.EnsureCreatedAsync();
         await DatabaseSeeder.SeedDefaultsAsync(db, new BcryptPasswordHasher());
 

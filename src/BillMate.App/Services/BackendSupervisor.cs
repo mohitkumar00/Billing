@@ -16,7 +16,7 @@ public static class BackendSupervisor
             // 1. Ensure Database (PostgreSQL) is running on port 5432
             await EnsurePostgresRunningAsync();
 
-            // 2. Check if API is already healthy on port 5050
+            // 2. Check if API is already healthy on port 5051
             if (await IsBackendHealthyAsync())
                 return;
 
@@ -31,8 +31,8 @@ public static class BackendSupervisor
                 {
                     Path.Combine(baseDir, "api", "BillMate.Api.exe"),
                     Path.Combine(baseDir, "BillMate.Api.exe"),
-                    Path.GetFullPath(Path.Combine(baseDir, @"..\..\..\..\..\..\src\BillMate.Api\bin\Debug\net10.0\BillMate.Api.exe")),
-                    Path.GetFullPath(Path.Combine(baseDir, @"..\..\..\..\..\..\src\BillMate.Api\bin\Release\net10.0\BillMate.Api.exe"))
+                    Path.GetFullPath(Path.Combine(baseDir, @"..\..\..\..\..\src\BillMate.Api\bin\Debug\net10.0\BillMate.Api.exe")),
+                    Path.GetFullPath(Path.Combine(baseDir, @"..\..\..\..\..\src\BillMate.Api\bin\Release\net10.0\BillMate.Api.exe"))
                 };
 
                 var apiExe = candidates.FirstOrDefault(File.Exists);
@@ -46,12 +46,13 @@ public static class BackendSupervisor
                         CreateNoWindow = true,
                         UseShellExecute = false
                     };
-                    psi.EnvironmentVariables["ASPNETCORE_URLS"] = "http://localhost:5050";
+                    psi.EnvironmentVariables["ASPNETCORE_URLS"] = "http://localhost:5051";
+                    psi.EnvironmentVariables["Jwt__SigningKey"] = GetOrCreateLocalSigningKey();
                     _apiProcess = Process.Start(psi);
                 }
                 else
                 {
-                    var devProject = Path.GetFullPath(Path.Combine(baseDir, @"..\..\..\..\..\..\src\BillMate.Api\BillMate.Api.csproj"));
+                    var devProject = Path.GetFullPath(Path.Combine(baseDir, @"..\..\..\..\..\src\BillMate.Api\BillMate.Api.csproj"));
                     if (File.Exists(devProject))
                     {
                         var psi = new ProcessStartInfo
@@ -79,6 +80,23 @@ public static class BackendSupervisor
         {
             // Ignore supervisor errors to keep UI running
         }
+    }
+
+    private static string GetOrCreateLocalSigningKey()
+    {
+        var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BillMate");
+        Directory.CreateDirectory(dir);
+        var keyFile = Path.Combine(dir, "api_signing.key");
+        if (File.Exists(keyFile))
+        {
+            var existing = File.ReadAllText(keyFile).Trim();
+            if (existing.Length >= 32)
+                return existing;
+        }
+
+        var generated = Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(48));
+        File.WriteAllText(keyFile, generated);
+        return generated;
     }
 
     public static async Task EnsurePostgresRunningAsync()
@@ -160,7 +178,7 @@ public static class BackendSupervisor
         try
         {
             using var client = new HttpClient { Timeout = TimeSpan.FromMilliseconds(1000) };
-            var res = await client.GetAsync("http://localhost:5050/health/ping");
+            var res = await client.GetAsync("http://localhost:5051/health/ping");
             return res.IsSuccessStatusCode;
         }
         catch

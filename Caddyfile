@@ -1,0 +1,20 @@
+# Replace with your actual domains before deploying to VPS
+(security_headers) {
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        Referrer-Policy "no-referrer"
+        -Server
+    }
+}
+
+{$API_DOMAIN:api.localhost} {
+    import security_headers
+    reverse_proxy api:8080
+}
+
+{$ADMIN_DOMAIN:admin.localhost} {
+    import security_headers
+    reverse_proxy adminweb:8080
+}

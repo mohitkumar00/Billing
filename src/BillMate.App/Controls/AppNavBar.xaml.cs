@@ -45,8 +45,8 @@ public partial class AppNavBar : ContentView
         SetButtonState(BtnInvoices, active == "invoices" || active == "invoice");
         SetButtonState(BtnKhata, active == "khata");
         SetButtonState(BtnInventory, active == "inventory" || active == "stock");
+        SetButtonState(BtnPurchases, active == "purchases" || active == "purchase");
         SetButtonState(BtnReports, active == "reports" || active == "tax");
-        SetButtonState(BtnRestore, active == "restore" || active == "backup");
 
         var isHi = BillMate.ClientCore.Services.LocalizationService.Instance.IsHindi;
         if (BtnDashboard != null) BtnDashboard.Text = isHi ? "📊 डैशबोर्ड" : "📊 Dashboard";
@@ -54,8 +54,8 @@ public partial class AppNavBar : ContentView
         if (BtnInvoices != null) BtnInvoices.Text = isHi ? "🧾 रसीदें" : "🧾 Invoices";
         if (BtnKhata != null) BtnKhata.Text = isHi ? "📖 खाता बही" : "📖 Khata";
         if (BtnInventory != null) BtnInventory.Text = isHi ? "📦 स्टॉक" : "📦 Inventory";
+        if (BtnPurchases != null) BtnPurchases.Text = isHi ? "🛍️ खरीद" : "🛍️ Purchases";
         if (BtnReports != null) BtnReports.Text = isHi ? "📈 रिपोर्ट" : "📈 Reports";
-        if (BtnRestore != null) BtnRestore.Text = isHi ? "💾 बैकअप" : "💾 Backup";
         if (BtnLanguage != null) BtnLanguage.Text = isHi ? "🌐 हिंदी" : "🌐 English";
 
         if (BtnCashier != null)
@@ -98,8 +98,8 @@ public partial class AppNavBar : ContentView
     private void OnInvoicesClicked(object? sender, EventArgs e) => NavigateToRoute("invoices");
     private void OnKhataClicked(object? sender, EventArgs e) => NavigateToRoute("khata");
     private void OnInventoryClicked(object? sender, EventArgs e) => NavigateToRoute("inventory");
+    private void OnPurchasesClicked(object? sender, EventArgs e) => NavigateToRoute("purchases");
     private void OnReportsClicked(object? sender, EventArgs e) => NavigateToRoute("reports");
-    private void OnRestoreClicked(object? sender, EventArgs e) => NavigateToRoute("restore");
     private void OnCashierClicked(object? sender, EventArgs e) => NavigateToRoute("pinlogin");
 
     private void OnLanguageToggleClicked(object? sender, EventArgs e)

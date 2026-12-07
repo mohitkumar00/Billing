@@ -5,26 +5,25 @@ namespace BillMate.App.Views;
 public partial class PinLoginPage : ContentPage
 {
     private readonly PinLoginViewModel _vm;
-    private static readonly Guid RameshCashierId = Guid.Parse("4201f643-de19-4c17-bcd8-637a1919401f");
-    private static readonly Guid AdminOwnerId = Guid.Parse("4201f643-de19-4c17-bcd8-637a1919401e");
 
     public PinLoginPage(PinLoginViewModel vm)
     {
         InitializeComponent();
         BindingContext = _vm = vm;
-        // Default to Ramesh Cashier
-        _vm.SelectedUserId = RameshCashierId;
     }
 
-    private void OnSelectCashierClicked(object? sender, EventArgs e)
+    protected override async void OnAppearing()
     {
-        _vm.SelectedUserId = RameshCashierId;
-        _vm.ToastMessage = "Selected cashier: Ramesh Cashier";
+        base.OnAppearing();
+        await _vm.LoadShopUsersCommand.ExecuteAsync(null);
     }
 
-    private void OnSelectAdminClicked(object? sender, EventArgs e)
+    private void OnUserChipClicked(object? sender, EventArgs e)
     {
-        _vm.SelectedUserId = AdminOwnerId;
-        _vm.ToastMessage = "Selected user: Shop Administrator";
+        if (sender is Button btn && btn.CommandParameter is BillMate.Application.Features.Auth.ShopUserDto user)
+        {
+            _vm.SelectedUserId = user.Id;
+            _vm.ToastMessage = $"Selected: {user.FullName} ({user.RoleName})";
+        }
     }
 }

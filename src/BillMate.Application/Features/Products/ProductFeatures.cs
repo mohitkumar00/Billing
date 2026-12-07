@@ -26,9 +26,23 @@ public sealed record ProductDto(
     bool IsTaxInclusive,
     bool IsFavourite,
     int RowVersion,
-    string? ImagePath = null);
+    string? ImagePath = null,
+    Guid? CategoryId = null,
+    string? CategoryName = null,
+    string? ParentCategoryName = null);
 
-public sealed record SearchProductsQuery(string? Query = null, int Limit = 50) : IQuery<IReadOnlyList<ProductDto>>;
+public sealed record TaxSlabDto(
+    Guid Id,
+    string Name,
+    decimal TotalRate,
+    decimal CgstRate,
+    decimal SgstRate,
+    decimal IgstRate,
+    bool IsDefault);
+
+public sealed record GetTaxSlabsQuery : IQuery<IReadOnlyList<TaxSlabDto>>;
+
+public sealed record SearchProductsQuery(string? Query = null, int Limit = 50, Guid? CategoryId = null) : IQuery<IReadOnlyList<ProductDto>>;
 
 public sealed record GetLowStockProductsQuery : IQuery<IReadOnlyList<ProductDto>>;
 
@@ -47,7 +61,13 @@ public sealed record CreateProductCommand(
     string? HsnSacCode = null,
     bool IsService = false,
     bool IsTaxInclusive = true,
-    string? ImagePath = null) : ICommand<ProductDto>;
+    string? ImagePath = null,
+    Guid? CategoryId = null) : ICommand<ProductDto>;
+
+[RequirePermission("products.manage")]
+public sealed record UpdateProductCategoryCommand(Guid ProductId, Guid? CategoryId) : ICommand<ProductDto>;
+
+public sealed record UpdateProductCategoryBody(Guid? CategoryId);
 
 [RequirePermission("products.manage")]
 public sealed record AdjustStockCommand(
@@ -70,7 +90,9 @@ public sealed record BulkImportProductItem(
     decimal TaxRatePercent = 0m,
     string? HsnSacCode = null,
     bool IsService = false,
-    bool IsTaxInclusive = true);
+    bool IsTaxInclusive = true,
+    string? Category = null,
+    string? SubCategory = null);
 
 public sealed record BulkImportResultDto(
     int TotalProcessed,
@@ -104,9 +126,11 @@ public sealed class AdjustStockValidator : AbstractValidator<AdjustStockCommand>
 }
 
 internal sealed class ProductHandlers :
+    IRequestHandler<GetTaxSlabsQuery, IReadOnlyList<TaxSlabDto>>,
     IRequestHandler<SearchProductsQuery, IReadOnlyList<ProductDto>>,
     IRequestHandler<GetLowStockProductsQuery, IReadOnlyList<ProductDto>>,
     IRequestHandler<CreateProductCommand, ProductDto>,
+    IRequestHandler<UpdateProductCategoryCommand, ProductDto>,
     IRequestHandler<AdjustStockCommand, ProductDto>,
     IRequestHandler<BulkImportProductsCommand, BulkImportResultDto>
 {
@@ -121,6 +145,17 @@ internal sealed class ProductHandlers :
         _broadcaster = broadcaster;
     }
 
+    public async Task<IReadOnlyList<TaxSlabDto>> Handle(GetTaxSlabsQuery request, CancellationToken ct)
+    {
+        var businessId = _currentUser.BusinessId ?? throw new UnauthorizedAppException("AUTH_003", "Missing business context.");
+        return await _db.TaxSlabs
+            .AsNoTracking()
+            .Where(t => t.BusinessId == businessId)
+            .OrderBy(t => t.TotalRate)
+            .Select(t => new TaxSlabDto(t.Id, t.Name, t.TotalRate, t.CgstRate, t.SgstRate, t.IgstRate, t.IsDefault))
+            .ToArrayAsync(ct);
+    }
+
     public async Task<IReadOnlyList<ProductDto>> Handle(SearchProductsQuery request, CancellationToken ct)
     {
         var businessId = _currentUser.BusinessId ?? throw new UnauthorizedAppException("AUTH_003", "Missing business context.");
@@ -128,6 +163,17 @@ internal sealed class ProductHandlers :
             .AsNoTracking()
             .Include(p => p.TaxSlab)
             .Where(p => p.BusinessId == businessId && p.IsActive);
+
+        var categories = await _db.Categories
+            .AsNoTracking()
+            .Where(c => c.BusinessId == businessId)
+            .ToDictionaryAsync(c => c.Id, ct);
+
+        if (request.CategoryId.HasValue)
+        {
+            var targetIds = CollectCategoryTreeIds(request.CategoryId.Value, categories.Values);
+            query = query.Where(p => p.CategoryId.HasValue && targetIds.Contains(p.CategoryId.Value));
+        }
 
         if (!string.IsNullOrWhiteSpace(request.Query))
         {
@@ -144,7 +190,7 @@ internal sealed class ProductHandlers :
             .Take(Math.Clamp(request.Limit, 1, 200))
             .ToListAsync(ct);
 
-        return items.Select(p => Map(p)).ToArray();
+        return items.Select(p => Map(p, p.TaxSlab?.TotalRate ?? 0m, categories)).ToArray();
     }
 
     public async Task<IReadOnlyList<ProductDto>> Handle(GetLowStockProductsQuery request, CancellationToken ct)
@@ -168,6 +214,13 @@ internal sealed class ProductHandlers :
         var slab = await _db.TaxSlabs.FirstOrDefaultAsync(t => t.Id == request.TaxSlabId && t.BusinessId == businessId, ct)
             ?? throw new NotFoundException("TAX_001", "Tax slab not found.");
 
+        if (request.CategoryId.HasValue)
+        {
+            var catExists = await _db.Categories.AnyAsync(c => c.Id == request.CategoryId.Value && c.BusinessId == businessId, ct);
+            if (!catExists)
+                throw new NotFoundException("CAT_001", "Category not found.");
+        }
+
         var product = Product.Create(
             businessId: businessId,
             taxSlabId: slab.Id,
@@ -182,7 +235,9 @@ internal sealed class ProductHandlers :
             barcode: request.Barcode,
             hsnSacCode: request.HsnSacCode,
             isService: request.IsService,
-            isTaxInclusive: request.IsTaxInclusive);
+            isTaxInclusive: request.IsTaxInclusive,
+            imagePath: request.ImagePath,
+            categoryId: request.CategoryId);
 
         _db.Products.Add(product);
 
@@ -201,7 +256,34 @@ internal sealed class ProductHandlers :
         }
 
         await _db.SaveChangesAsync(ct);
-        return Map(product, slab.TotalRate);
+        var categories = await _db.Categories.AsNoTracking()
+            .Where(c => c.BusinessId == businessId)
+            .ToDictionaryAsync(c => c.Id, ct);
+        return Map(product, slab.TotalRate, categories);
+    }
+
+    public async Task<ProductDto> Handle(UpdateProductCategoryCommand request, CancellationToken ct)
+    {
+        var businessId = _currentUser.BusinessId ?? throw new UnauthorizedAppException("AUTH_003", "Missing business context.");
+        var product = await _db.Products
+            .Include(p => p.TaxSlab)
+            .FirstOrDefaultAsync(p => p.Id == request.ProductId && p.BusinessId == businessId, ct)
+            ?? throw new NotFoundException("INV_001", "Product not found.");
+
+        if (request.CategoryId.HasValue)
+        {
+            var catExists = await _db.Categories.AnyAsync(c => c.Id == request.CategoryId.Value && c.BusinessId == businessId, ct);
+            if (!catExists)
+                throw new NotFoundException("CAT_001", "Category not found.");
+        }
+
+        product.SetCategory(request.CategoryId);
+        await _db.SaveChangesAsync(ct);
+
+        var categories = await _db.Categories.AsNoTracking()
+            .Where(c => c.BusinessId == businessId)
+            .ToDictionaryAsync(c => c.Id, ct);
+        return Map(product, product.TaxSlab?.TotalRate ?? 0m, categories);
     }
 
     public async Task<ProductDto> Handle(AdjustStockCommand request, CancellationToken ct)
@@ -253,6 +335,54 @@ internal sealed class ProductHandlers :
             .Where(p => p.BusinessId == businessId)
             .ToListAsync(ct);
 
+        var categories = await _db.Categories
+            .Where(c => c.BusinessId == businessId)
+            .ToListAsync(ct);
+
+        Guid? ResolveCategoryId(string? categoryName, string? subCategoryName)
+        {
+            var catTrim = categoryName?.Trim();
+            var subTrim = subCategoryName?.Trim();
+
+            if (string.IsNullOrWhiteSpace(catTrim) && string.IsNullOrWhiteSpace(subTrim))
+                return null;
+
+            Category? parent = null;
+            if (!string.IsNullOrWhiteSpace(catTrim))
+            {
+                parent = categories.FirstOrDefault(c =>
+                    !c.ParentId.HasValue &&
+                    string.Equals(c.Name, catTrim, StringComparison.OrdinalIgnoreCase));
+
+                if (parent is null)
+                {
+                    parent = Category.Create(businessId, catTrim);
+                    _db.Categories.Add(parent);
+                    categories.Add(parent);
+                }
+
+                if (string.IsNullOrWhiteSpace(subTrim))
+                    return parent.Id;
+            }
+
+            // SubCategory provided (with or without Category)
+            var sub = categories.FirstOrDefault(c =>
+                (parent is not null ? c.ParentId == parent.Id : c.ParentId.HasValue) &&
+                string.Equals(c.Name, subTrim, StringComparison.OrdinalIgnoreCase))
+                ?? (parent is null
+                    ? categories.FirstOrDefault(c => string.Equals(c.Name, subTrim, StringComparison.OrdinalIgnoreCase))
+                    : null);
+
+            if (sub is null)
+            {
+                sub = Category.Create(businessId, subTrim!, parent?.Id);
+                _db.Categories.Add(sub);
+                categories.Add(sub);
+            }
+
+            return sub.Id;
+        }
+
         int imported = 0, updated = 0;
         var errors = new List<string>();
 
@@ -270,6 +400,7 @@ internal sealed class ProductHandlers :
                 : item.Sku.Trim();
 
             var slab = slabs.FirstOrDefault(s => Math.Abs(s.TotalRate - item.TaxRatePercent) < 0.01m) ?? defaultSlab;
+            var categoryId = ResolveCategoryId(item.Category, item.SubCategory);
 
             var existing = existingProducts.FirstOrDefault(p =>
                 (!string.IsNullOrWhiteSpace(item.Barcode) && p.Barcode == item.Barcode) ||
@@ -285,12 +416,15 @@ internal sealed class ProductHandlers :
                     item.SellingPrice > 0 ? item.SellingPrice : existing.SellingPrice,
                     item.PurchasePrice > 0 ? item.PurchasePrice : existing.PurchasePrice,
                     item.Mrp > 0 ? item.Mrp : existing.Mrp,
-                    existing.LowStockThreshold,
+                    item.LowStockThreshold > 0 ? item.LowStockThreshold : existing.LowStockThreshold,
                     string.IsNullOrWhiteSpace(item.Unit) ? existing.Unit : item.Unit,
                     string.IsNullOrWhiteSpace(item.Barcode) ? existing.Barcode : item.Barcode,
                     string.IsNullOrWhiteSpace(item.HsnSacCode) ? existing.HsnSacCode : item.HsnSacCode,
                     existing.IsService,
                     item.IsTaxInclusive);
+
+                if (categoryId.HasValue)
+                    existing.SetCategory(categoryId.Value);
 
                 if (item.OpeningStock > 0)
                 {
@@ -321,7 +455,8 @@ internal sealed class ProductHandlers :
                     barcode: string.IsNullOrWhiteSpace(item.Barcode) ? null : item.Barcode.Trim(),
                     hsnSacCode: string.IsNullOrWhiteSpace(item.HsnSacCode) ? null : item.HsnSacCode.Trim(),
                     isService: item.IsService,
-                    isTaxInclusive: item.IsTaxInclusive);
+                    isTaxInclusive: item.IsTaxInclusive,
+                    categoryId: categoryId);
 
                 _db.Products.Add(newProduct);
                 existingProducts.Add(newProduct);
@@ -339,24 +474,58 @@ internal sealed class ProductHandlers :
         return new BulkImportResultDto(request.Items.Count, imported, updated, errors);
     }
 
-    private static ProductDto Map(Product p) => Map(p, p.TaxSlab?.TotalRate ?? 0m);
+    private static ProductDto Map(Product p) => Map(p, p.TaxSlab?.TotalRate ?? 0m, null);
 
-    private static ProductDto Map(Product p, decimal gstRate) => new(
-        p.Id,
-        p.Sku,
-        p.Barcode,
-        p.Name,
-        p.Unit,
-        p.HsnSacCode,
-        p.TaxSlabId,
-        gstRate,
-        p.SellingPrice,
-        p.Mrp,
-        p.CurrentStock,
-        p.LowStockThreshold,
-        p.IsService,
-        p.IsTaxInclusive,
-        p.IsFavourite,
-        p.RowVersion,
-        p.ImagePath);
+    private static ProductDto Map(Product p, decimal gstRate, IReadOnlyDictionary<Guid, Category>? categories = null)
+    {
+        string? categoryName = null;
+        string? parentCategoryName = null;
+        if (p.CategoryId.HasValue && categories is not null && categories.TryGetValue(p.CategoryId.Value, out var cat))
+        {
+            categoryName = cat.Name;
+            if (cat.ParentId.HasValue && categories.TryGetValue(cat.ParentId.Value, out var parent))
+                parentCategoryName = parent.Name;
+        }
+
+        return new(
+            p.Id,
+            p.Sku,
+            p.Barcode,
+            p.Name,
+            p.Unit,
+            p.HsnSacCode,
+            p.TaxSlabId,
+            gstRate,
+            p.SellingPrice,
+            p.Mrp,
+            p.CurrentStock,
+            p.LowStockThreshold,
+            p.IsService,
+            p.IsTaxInclusive,
+            p.IsFavourite,
+            p.RowVersion,
+            p.ImagePath,
+            p.CategoryId,
+            categoryName,
+            parentCategoryName);
+    }
+
+    private static HashSet<Guid> CollectCategoryTreeIds(Guid rootId, IEnumerable<Category> allCategories)
+    {
+        var result = new HashSet<Guid> { rootId };
+        var byParent = allCategories.Where(c => c.ParentId.HasValue).GroupBy(c => c.ParentId!.Value).ToDictionary(g => g.Key, g => g.ToList());
+        var queue = new Queue<Guid>();
+        queue.Enqueue(rootId);
+        while (queue.Count > 0)
+        {
+            var curr = queue.Dequeue();
+            if (!byParent.TryGetValue(curr, out var kids)) continue;
+            foreach (var kid in kids)
+            {
+                if (result.Add(kid.Id))
+                    queue.Enqueue(kid.Id);
+            }
+        }
+        return result;
+    }
 }

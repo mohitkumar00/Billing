@@ -19,20 +19,22 @@
 
                 <Border Style="{StaticResource BentoCardBorder}" WidthRequest="380" Padding="24">
                     <VerticalStackLayout Spacing="16">
+                        <Label Text="{Binding ShopTitle}" FontSize="12" TextColor="#94A3B8" HorizontalTextAlignment="Center" />
                         <Label Text="Quick Cashier Switch" Style="{StaticResource PageTitleStyle}" HorizontalTextAlignment="Center" />
-                        <Label Text="Enter 4-digit PIN (Default: 1234)" FontSize="13" FontAttributes="Bold" TextColor="#38BDF8" HorizontalTextAlignment="Center" />
+                        <Label Text="Enter 4-6 digit PIN" FontSize="13" FontAttributes="Bold" TextColor="#38BDF8" HorizontalTextAlignment="Center" />
 
-                        <!-- Cashier Selection Chips -->
-                        <HorizontalStackLayout Spacing="8" HorizontalOptions="Center">
-                            <Button Text="👤 Ramesh (Cashier)" FontSize="11" FontAttributes="Bold"
-                                    BackgroundColor="#1E293B" TextColor="#38BDF8" BorderColor="#38BDF8" BorderWidth="1"
-                                    CornerRadius="16" HeightRequest="32" Padding="12,0"
-                                    Clicked="OnSelectCashierClicked" />
-                            <Button Text="👑 Admin (Owner)" FontSize="11" FontAttributes="Bold"
-                                    BackgroundColor="#27272A" TextColor="#A1A1AA"
-                                    CornerRadius="16" HeightRequest="32" Padding="12,0"
-                                    Clicked="OnSelectAdminClicked" />
-                        </HorizontalStackLayout>
+                        <!-- Dynamic Shop Staff Chips -->
+                        <FlexLayout Wrap="Wrap" JustifyContent="Center" BindableLayout.ItemsSource="{Binding ShopUsers}">
+                            <BindableLayout.ItemTemplate>
+                                <DataTemplate>
+                                    <Button Text="{Binding FullName}" CommandParameter="{Binding .}"
+                                            FontSize="11" FontAttributes="Bold" Margin="4"
+                                            BackgroundColor="#1E293B" TextColor="#38BDF8" BorderColor="#38BDF8" BorderWidth="1"
+                                            CornerRadius="16" HeightRequest="32" Padding="12,0"
+                                            Clicked="OnUserChipClicked" />
+                                </DataTemplate>
+                            </BindableLayout.ItemTemplate>
+                        </FlexLayout>
 
                         <!-- Masked Dots Display -->
                         <Border BackgroundColor="#09090B" Stroke="#3F3F46" StrokeThickness="1" StrokeShape="RoundRectangle 12" Padding="12,8">
@@ -70,6 +72,10 @@
                         <Button Text="← Back to Billing (POS)" BackgroundColor="Transparent" TextColor="#38BDF8"
                                 FontSize="14" FontAttributes="Bold"
                                 Command="{Binding CancelAndBackCommand}" />
+
+                        <Button Text="Switch Shop / Sign Out" BackgroundColor="Transparent" TextColor="#F87171"
+                                FontSize="12"
+                                Command="{Binding SwitchShopCommand}" />
 
                         <!-- Server Address Link (For Android & LAN Wi-Fi Counters) -->
                         <Button Text="{Binding ServerAddress, StringFormat='⚙️ Server: {0}'}"

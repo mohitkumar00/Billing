@@ -42,6 +42,18 @@ public partial class ReportsPage : ContentPage
         HighlightButton(sender as Button);
     }
 
+    private void OnCategorySalesTabClicked(object? sender, EventArgs e)
+    {
+        _vm.SelectedReportTabIndex = 4;
+        HighlightButton(sender as Button);
+    }
+
+    private void OnDeadStockTabClicked(object? sender, EventArgs e)
+    {
+        _vm.SelectedReportTabIndex = 5;
+        HighlightButton(sender as Button);
+    }
+
     private static void HighlightButton(Button? active)
     {
         if (active?.Parent is HorizontalStackLayout stack)

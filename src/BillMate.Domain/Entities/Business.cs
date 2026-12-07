@@ -26,6 +26,9 @@ public sealed class Business : BaseEntity, IAggregateRoot
     public short FinancialYearStartMonth { get; private set; } = 4;
     public string InvoicePrefix { get; private set; } = "INV";
     public string CurrencyCode { get; private set; } = "INR";
+    public string ShopCode { get; private set; } = string.Empty;
+    public BusinessStatus Status { get; private set; } = BusinessStatus.Active;
+    public DateTimeOffset? SubscriptionExpiresAt { get; private set; }
 
     private Business() { }
 
@@ -40,7 +43,10 @@ public sealed class Business : BaseEntity, IAggregateRoot
         string? gstin = null,
         bool isComposition = false,
         BusinessType businessType = BusinessType.Retail,
-        string invoicePrefix = "INV")
+        string invoicePrefix = "INV",
+        string? shopCode = null,
+        BusinessStatus status = BusinessStatus.Active,
+        DateTimeOffset? subscriptionExpiresAt = null)
     {
         if (string.IsNullOrWhiteSpace(name))
             throw new DomainException("VAL_020", "Business name is required.");
@@ -52,6 +58,10 @@ public sealed class Business : BaseEntity, IAggregateRoot
             throw new DomainException("VAL_022", "Business GSTIN state code does not match selected state code.");
 
         var id = Guid.NewGuid();
+        var normalizedCode = string.IsNullOrWhiteSpace(shopCode)
+            ? $"SHOP-{id.ToString("N")[..6].ToUpperInvariant()}"
+            : shopCode.Trim().ToUpperInvariant();
+
         return new Business
         {
             Id = id,
@@ -67,8 +77,41 @@ public sealed class Business : BaseEntity, IAggregateRoot
             StateCode = stateCode.Trim(),
             Pincode = pincode.Trim(),
             Phone = phone.Trim(),
-            InvoicePrefix = string.IsNullOrWhiteSpace(invoicePrefix) ? "INV" : invoicePrefix.Trim().ToUpperInvariant()
+            InvoicePrefix = string.IsNullOrWhiteSpace(invoicePrefix) ? "INV" : invoicePrefix.Trim().ToUpperInvariant(),
+            ShopCode = normalizedCode,
+            Status = status,
+            SubscriptionExpiresAt = subscriptionExpiresAt
         };
+    }
+
+    public bool IsSubscriptionActive(DateTimeOffset? utcNow = null)
+    {
+        if (Status == BusinessStatus.Suspended)
+            return false;
+        if (SubscriptionExpiresAt.HasValue && SubscriptionExpiresAt.Value <= (utcNow ?? DateTimeOffset.UtcNow))
+            return false;
+        return true;
+    }
+
+    public void Suspend()
+    {
+        Status = BusinessStatus.Suspended;
+        MarkUpdated();
+    }
+
+    public void Activate(DateTimeOffset? subscriptionExpiresAt = null)
+    {
+        Status = BusinessStatus.Active;
+        if (subscriptionExpiresAt.HasValue)
+            SubscriptionExpiresAt = subscriptionExpiresAt;
+        MarkUpdated();
+    }
+
+    public void UpdateSubscription(BusinessStatus status, DateTimeOffset? subscriptionExpiresAt)
+    {
+        Status = status;
+        SubscriptionExpiresAt = subscriptionExpiresAt;
+        MarkUpdated();
     }
 
     public void UpdateProfile(string name, string? gstin, bool isComposition, string state, string stateCode)

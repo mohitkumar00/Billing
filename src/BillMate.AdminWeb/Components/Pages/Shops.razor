@@ -1,0 +1,383 @@
+@page "/"
+@inject AdminApiClient Api
+@inject AdminAuthState Auth
+@inject NavigationManager Nav
+
+@if (!Auth.IsAuthenticated)
+{
+    <p class="muted">Redirecting to login...</p>
+}
+else
+{
+    <div class="page-header">
+        <div>
+            <h1>Shops &amp; Tenants</h1>
+            <p class="muted">Onboard new shops, monitor usage, and manage subscription status.</p>
+        </div>
+        <button class="btn btn-primary" @onclick="OpenOnboardModal">+ Onboard New Shop</button>
+    </div>
+
+    @if (!string.IsNullOrEmpty(_bannerError))
+    {
+        <div class="alert alert-error">@_bannerError</div>
+    }
+    @if (!string.IsNullOrEmpty(_bannerSuccess))
+    {
+        <div class="alert alert-success">@_bannerSuccess</div>
+    }
+
+    <div class="stats-grid">
+        <div class="stat-card">
+            <span class="stat-label">Total Shops</span>
+            <strong class="stat-value">@_shops.Count</strong>
+        </div>
+        <div class="stat-card">
+            <span class="stat-label">Active</span>
+            <strong class="stat-value text-green">@_shops.Count(s => s.Status == BusinessStatus.Active)</strong>
+        </div>
+        <div class="stat-card">
+            <span class="stat-label">Trial</span>
+            <strong class="stat-value text-amber">@_shops.Count(s => s.Status == BusinessStatus.Trial)</strong>
+        </div>
+        <div class="stat-card">
+            <span class="stat-label">Suspended</span>
+            <strong class="stat-value text-red">@_shops.Count(s => s.Status == BusinessStatus.Suspended)</strong>
+        </div>
+    </div>
+
+    <div class="toolbar">
+        <input class="search-input" type="text" @bind="_search" @bind:event="oninput" placeholder="Search by shop name, code, city, or GSTIN..." />
+        <select @bind="_statusFilter">
+            <option value="">All Statuses</option>
+            <option value="@BusinessStatus.Active">Active</option>
+            <option value="@BusinessStatus.Trial">Trial</option>
+            <option value="@BusinessStatus.Suspended">Suspended</option>
+        </select>
+        <button class="btn btn-secondary" @onclick="LoadShopsAsync">Refresh</button>
+    </div>
+
+    <div class="card table-card">
+        <table>
+            <thead>
+                <tr>
+                    <th>Shop Code</th>
+                    <th>Name</th>
+                    <th>Location</th>
+                    <th>GSTIN</th>
+                    <th>Users / Invoices</th>
+                    <th>Status</th>
+                    <th>Expires</th>
+                    <th>Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var shop in FilteredShops)
+                {
+                    <tr>
+                        <td><code>@shop.ShopCode</code></td>
+                        <td>
+                            <strong>@shop.Name</strong>
+                            <div class="muted small">@shop.Phone</div>
+                        </td>
+                        <td>@shop.City, @shop.State (@shop.StateCode)</td>
+                        <td>@(string.IsNullOrWhiteSpace(shop.Gstin) ? "—" : shop.Gstin)</td>
+                        <td>@shop.UserCount users / @shop.InvoiceCount bills</td>
+                        <td><span class="badge badge-@shop.Status.ToString().ToLowerInvariant()">@shop.Status</span></td>
+                        <td>@(shop.SubscriptionExpiresAt?.ToString("dd MMM yyyy") ?? "No expiry")</td>
+                        <td class="actions-cell">
+                            @if (shop.Status == BusinessStatus.Suspended)
+                            {
+                                <button class="btn btn-sm btn-primary" @onclick="() => SetStatusAsync(shop, BusinessStatus.Active)">Activate</button>
+                            }
+                            else
+                            {
+                                <button class="btn btn-sm btn-danger" @onclick="() => SetStatusAsync(shop, BusinessStatus.Suspended)">Suspend</button>
+                            }
+                            <button class="btn btn-sm btn-secondary" @onclick="() => ExtendTrialAsync(shop)">+30d</button>
+                            <button class="btn btn-sm btn-secondary" @onclick="() => OpenResetModal(shop)">Reset Admin</button>
+                        </td>
+                    </tr>
+                }
+                @if (!FilteredShops.Any())
+                {
+                    <tr>
+                        <td colspan="8" class="empty-row">No shops match your filter.</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+@if (_showOnboardModal)
+{
+    <div class="modal-backdrop">
+        <div class="modal card">
+            <div class="modal-header">
+                <h2>Onboard New Shop</h2>
+                <button class="btn btn-ghost" @onclick="() => _showOnboardModal = false">✕</button>
+            </div>
+            <div class="form-grid">
+                <div class="form-group">
+                    <label>Shop Name *</label>
+                    <input @bind="_newShopName" placeholder="Sharma Electronics" />
+                </div>
+                <div class="form-group">
+                    <label>Shop Code *</label>
+                    <input @bind="_newShopCode" placeholder="SHARMA01" />
+                </div>
+                <div class="form-group">
+                    <label>Address *</label>
+                    <input @bind="_newAddress" placeholder="MG Road, Shop 12" />
+                </div>
+                <div class="form-group">
+                    <label>City *</label>
+                    <input @bind="_newCity" placeholder="Pune" />
+                </div>
+                <div class="form-group">
+                    <label>State *</label>
+                    <input @bind="_newState" placeholder="Maharashtra" />
+                </div>
+                <div class="form-group">
+                    <label>State Code (2-digit) *</label>
+                    <input @bind="_newStateCode" maxlength="2" placeholder="27" />
+                </div>
+                <div class="form-group">
+                    <label>Pincode *</label>
+                    <input @bind="_newPincode" placeholder="411001" />
+                </div>
+                <div class="form-group">
+                    <label>Phone *</label>
+                    <input @bind="_newPhone" placeholder="9876543210" />
+                </div>
+                <div class="form-group">
+                    <label>GSTIN (optional)</label>
+                    <input @bind="_newGstin" placeholder="27ABCDE1234F1Z5" />
+                </div>
+                <div class="form-group">
+                    <label>Invoice Prefix</label>
+                    <input @bind="_newPrefix" placeholder="INV" />
+                </div>
+                <div class="form-group">
+                    <label>Initial Status</label>
+                    <select @bind="_newStatus">
+                        <option value="@BusinessStatus.Active">Active</option>
+                        <option value="@BusinessStatus.Trial">Trial (14 days)</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label>Admin Full Name *</label>
+                    <input @bind="_newAdminName" placeholder="Rajesh Sharma" />
+                </div>
+                <div class="form-group">
+                    <label>Admin Email *</label>
+                    <input type="email" @bind="_newAdminEmail" placeholder="owner@sharma.in" />
+                </div>
+                <div class="form-group">
+                    <label>Admin Password *</label>
+                    <input type="password" @bind="_newAdminPassword" placeholder="Min 6 chars" />
+                </div>
+                <div class="form-group">
+                    <label>Admin POS PIN (4-6 digits)</label>
+                    <input @bind="_newAdminPin" placeholder="1234" />
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-secondary" @onclick="() => _showOnboardModal = false">Cancel</button>
+                <button class="btn btn-primary" disabled="@_busy" @onclick="OnboardShopAsync">
+                    @(_busy ? "Provisioning..." : "Create & Provision Shop")
+                </button>
+            </div>
+        </div>
+    </div>
+}
+
+@if (_resetTarget is not null)
+{
+    <div class="modal-backdrop">
+        <div class="modal modal-sm card">
+            <div class="modal-header">
+                <h2>Reset Admin — @_resetTarget.ShopCode</h2>
+                <button class="btn btn-ghost" @onclick="() => _resetTarget = null">✕</button>
+            </div>
+            <div class="form-group">
+                <label>New Password *</label>
+                <input type="password" @bind="_resetPassword" placeholder="Min 6 chars" />
+            </div>
+            <div class="form-group">
+                <label>New PIN (optional)</label>
+                <input @bind="_resetPin" placeholder="4-6 digits" />
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-secondary" @onclick="() => _resetTarget = null">Cancel</button>
+                <button class="btn btn-primary" disabled="@_busy" @onclick="ResetAdminAsync">Save Credentials</button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private List<ShopSummaryDto> _shops = [];
+    private string _search = string.Empty;
+    private BusinessStatus? _statusFilter;
+    private string? _bannerError;
+    private string? _bannerSuccess;
+    private bool _busy;
+
+    private bool _showOnboardModal;
+    private string _newShopName = string.Empty;
+    private string _newShopCode = string.Empty;
+    private string _newAddress = string.Empty;
+    private string _newCity = string.Empty;
+    private string _newState = "Maharashtra";
+    private string _newStateCode = "27";
+    private string _newPincode = string.Empty;
+    private string _newPhone = string.Empty;
+    private string? _newGstin;
+    private string _newPrefix = "INV";
+    private BusinessStatus _newStatus = BusinessStatus.Active;
+    private string _newAdminName = string.Empty;
+    private string _newAdminEmail = string.Empty;
+    private string _newAdminPassword = string.Empty;
+    private string _newAdminPin = "1234";
+
+    private ShopSummaryDto? _resetTarget;
+    private string _resetPassword = string.Empty;
+    private string? _resetPin;
+
+    private IEnumerable<ShopSummaryDto> FilteredShops => _shops.Where(s =>
+        (!_statusFilter.HasValue || s.Status == _statusFilter.Value) &&
+        (string.IsNullOrWhiteSpace(_search) ||
+         s.Name.Contains(_search, StringComparison.OrdinalIgnoreCase) ||
+         s.ShopCode.Contains(_search, StringComparison.OrdinalIgnoreCase) ||
+         s.City.Contains(_search, StringComparison.OrdinalIgnoreCase) ||
+         (s.Gstin?.Contains(_search, StringComparison.OrdinalIgnoreCase) ?? false)));
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!Auth.IsAuthenticated)
+        {
+            Nav.NavigateTo("/login");
+            return;
+        }
+        await LoadShopsAsync();
+    }
+
+    private async Task LoadShopsAsync()
+    {
+        _bannerError = null;
+        try
+        {
+            _shops = (await Api.GetShopsAsync()).ToList();
+        }
+        catch (Exception ex)
+        {
+            _bannerError = ex.Message;
+        }
+    }
+
+    private void OpenOnboardModal()
+    {
+        _bannerError = null;
+        _bannerSuccess = null;
+        _showOnboardModal = true;
+    }
+
+    private async Task OnboardShopAsync()
+    {
+        _busy = true;
+        _bannerError = null;
+        try
+        {
+            DateTimeOffset? expires = _newStatus == BusinessStatus.Trial
+                ? DateTimeOffset.UtcNow.AddDays(14)
+                : null;
+
+            var created = await Api.OnboardShopAsync(new OnboardShopCommand(
+                _newShopName, _newShopCode, _newAddress, _newCity, _newState, _newStateCode,
+                _newPincode, _newPhone, _newAdminName, _newAdminEmail, _newAdminPassword,
+                _newAdminPin, _newGstin, false, BusinessType.Retail, _newPrefix, _newStatus, expires));
+
+            _shops.Insert(0, created);
+            _showOnboardModal = false;
+            _bannerSuccess = $"Onboarded shop '{created.Name}' ({created.ShopCode}).";
+            _newShopName = _newShopCode = _newAddress = _newCity = _newPincode = _newPhone = _newAdminName = _newAdminEmail = _newAdminPassword = string.Empty;
+            _newGstin = null;
+        }
+        catch (Exception ex)
+        {
+            _bannerError = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task SetStatusAsync(ShopSummaryDto shop, BusinessStatus status)
+    {
+        _bannerError = null;
+        try
+        {
+            var updated = await Api.UpdateShopStatusAsync(shop.Id, status, shop.SubscriptionExpiresAt);
+            ReplaceShop(updated);
+            _bannerSuccess = $"Shop {updated.ShopCode} is now {updated.Status}.";
+        }
+        catch (Exception ex)
+        {
+            _bannerError = ex.Message;
+        }
+    }
+
+    private async Task ExtendTrialAsync(ShopSummaryDto shop)
+    {
+        _bannerError = null;
+        try
+        {
+            var baseDate = shop.SubscriptionExpiresAt > DateTimeOffset.UtcNow
+                ? shop.SubscriptionExpiresAt.Value
+                : DateTimeOffset.UtcNow;
+            var updated = await Api.UpdateShopStatusAsync(shop.Id, BusinessStatus.Active, baseDate.AddDays(30));
+            ReplaceShop(updated);
+            _bannerSuccess = $"Extended {updated.ShopCode} until {updated.SubscriptionExpiresAt:dd MMM yyyy}.";
+        }
+        catch (Exception ex)
+        {
+            _bannerError = ex.Message;
+        }
+    }
+
+    private void OpenResetModal(ShopSummaryDto shop)
+    {
+        _resetTarget = shop;
+        _resetPassword = string.Empty;
+        _resetPin = null;
+    }
+
+    private async Task ResetAdminAsync()
+    {
+        if (_resetTarget is null) return;
+        _busy = true;
+        _bannerError = null;
+        try
+        {
+            await Api.ResetShopAdminAsync(_resetTarget.Id, _resetPassword, _resetPin);
+            _bannerSuccess = $"Updated admin credentials for {_resetTarget.ShopCode}.";
+            _resetTarget = null;
+        }
+        catch (Exception ex)
+        {
+            _bannerError = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void ReplaceShop(ShopSummaryDto updated)
+    {
+        var idx = _shops.FindIndex(s => s.Id == updated.Id);
+        if (idx >= 0) _shops[idx] = updated;
+    }
+}

@@ -55,7 +55,6 @@ public sealed class MauiNavigationService : INavigationService
             "inventory" => text.Contains("inventory") || text.Contains("stock"),
             "reports" => text.Contains("report") || text.Contains("tax"),
             "dashboard" => text.Contains("dashboard"),
-            "restore" => text.Contains("restore") || text.Contains("backup"),
             "pinlogin" => text.Contains("cashier") || text.Contains("pin"),
             _ => false
         };

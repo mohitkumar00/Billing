@@ -33,6 +33,7 @@ public interface IApplicationDbContext
 
     DbSet<PurchaseOrder> PurchaseOrders { get; }
     DbSet<PurchaseOrderItem> PurchaseOrderItems { get; }
+    DbSet<SupplierPayment> SupplierPayments { get; }
     DbSet<StockMovement> StockMovements { get; }
 
     DbSet<ExpenseCategory> ExpenseCategories { get; }

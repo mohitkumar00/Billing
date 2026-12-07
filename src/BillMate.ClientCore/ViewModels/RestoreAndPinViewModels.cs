@@ -1,8 +1,10 @@
 using System.Collections.ObjectModel;
+using System.Globalization;
 using BillMate.Application.Common.Interfaces;
 using BillMate.Application.Features.Backup;
 using BillMate.ClientCore.Api;
 using BillMate.ClientCore.Services;
+using BillMate.Domain.Enums;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Refit;
@@ -12,8 +14,10 @@ namespace BillMate.ClientCore.ViewModels;
 public sealed partial class RestoreWizardViewModel : StatefulViewModelBase
 {
     private readonly IBillMateApi _api;
+    private readonly IDriveOAuthService? _driveOAuth;
 
     public ObservableCollection<DriveBackupFileDto> AvailableBackups { get; } = [];
+    public IReadOnlyList<BackupTarget> AvailableTargets { get; } = [BackupTarget.LocalDisk, BackupTarget.GoogleDrive];
 
     [ObservableProperty]
     private int _currentStep = 1; // 1 = Pick Backup, 2 = Confirm & Verify, 3 = Completed
@@ -28,9 +32,26 @@ public sealed partial class RestoreWizardViewModel : StatefulViewModelBase
     private string _statusSubtitle = "Select a backup snapshot to restore your shop database.";
 
     [ObservableProperty]
-    private bool _isDriveConnected = true;
+    private bool _isDriveConnected;
 
-    public RestoreWizardViewModel(IBillMateApi api) => _api = api;
+    [ObservableProperty]
+    private bool _isAutoBackupEnabled = true;
+
+    [ObservableProperty]
+    private TimeSpan _backupTime = new(23, 0, 0);
+
+    [ObservableProperty]
+    private BackupTarget _selectedBackupTarget = BackupTarget.LocalDisk;
+
+    public string DriveConnectionStatusText => IsDriveConnected ? "☁️ Google Drive: Connected" : "☁️ Google Drive: Not Connected";
+
+    partial void OnIsDriveConnectedChanged(bool value) => OnPropertyChanged(nameof(DriveConnectionStatusText));
+
+    public RestoreWizardViewModel(IBillMateApi api, IDriveOAuthService? driveOAuth = null)
+    {
+        _api = api;
+        _driveOAuth = driveOAuth;
+    }
 
     [RelayCommand]
     public async Task LoadBackupsAsync(CancellationToken ct = default)
@@ -56,6 +77,26 @@ public sealed partial class RestoreWizardViewModel : StatefulViewModelBase
             catch
             {
                 // Local history fetch may be empty or unconfigured initially
+            }
+
+            // 1b. Fetch backup schedule & Drive status
+            try
+            {
+                var schedule = await _api.GetBackupScheduleAsync(ct);
+                if (schedule is not null)
+                {
+                    IsAutoBackupEnabled = schedule.Enabled;
+                    SelectedBackupTarget = schedule.Target;
+                    IsDriveConnected = schedule.IsDriveConnected;
+                    if (TimeSpan.TryParseExact(schedule.Time, "hh\\:mm", CultureInfo.InvariantCulture, out var parsedTime))
+                    {
+                        BackupTime = parsedTime;
+                    }
+                }
+            }
+            catch
+            {
+                // Schedule endpoint may be unavailable in older/mocked setups
             }
 
             // 2. Fetch Google Drive backups if configured
@@ -97,9 +138,57 @@ public sealed partial class RestoreWizardViewModel : StatefulViewModelBase
     {
         await SafeExecuteAsync(async () =>
         {
-            var res = await _api.RunBackupAsync(new RunBackupBody(BillMate.Domain.Enums.BackupTarget.LocalDisk), ct);
+            var res = await _api.RunBackupAsync(new RunBackupBody(BackupTarget.LocalDisk), ct);
             ToastMessage = "Local database backup created successfully!";
             await LoadBackupsAsync(ct);
+        });
+    }
+
+    [RelayCommand]
+    public async Task CreateDriveBackupAsync(CancellationToken ct = default)
+    {
+        await SafeExecuteAsync(async () =>
+        {
+            var res = await _api.RunBackupAsync(new RunBackupBody(BackupTarget.GoogleDrive), ct);
+            ToastMessage = "Google Drive backup uploaded successfully!";
+            await LoadBackupsAsync(ct);
+        });
+    }
+
+    [RelayCommand]
+    public async Task ConnectGoogleDriveAsync(CancellationToken ct = default)
+    {
+        if (_driveOAuth is null)
+        {
+            ErrorCode = "BKP_UI";
+            ErrorMessage = "Google Drive OAuth service is unavailable.";
+            HasError = true;
+            return;
+        }
+
+        await SafeExecuteAsync(async () =>
+        {
+            await _driveOAuth.ConnectAsync(_api, ct);
+            IsDriveConnected = true;
+            ToastMessage = "Google Drive connected successfully!";
+            await LoadBackupsAsync(ct);
+        });
+    }
+
+    [RelayCommand]
+    public async Task SaveBackupScheduleAsync(CancellationToken ct = default)
+    {
+        await SafeExecuteAsync(async () =>
+        {
+            var timeStr = $"{BackupTime.Hours:D2}:{BackupTime.Minutes:D2}";
+            var updated = await _api.UpdateBackupScheduleAsync(
+                new UpdateBackupScheduleCommand(IsAutoBackupEnabled, timeStr, SelectedBackupTarget),
+                ct);
+            IsAutoBackupEnabled = updated.Enabled;
+            SelectedBackupTarget = updated.Target;
+            ToastMessage = updated.Enabled
+                ? $"Auto-backup scheduled daily at {updated.Time} ({updated.Target})."
+                : "Auto-backup schedule disabled.";
         });
     }
 
@@ -147,6 +236,9 @@ public sealed partial class PinLoginViewModel : StatefulViewModelBase
     private readonly IBillMateApi _api;
     private readonly ClientSessionState _session;
     private readonly INavigationService? _navigation;
+    private readonly Offline.OfflineLocalStore? _offlineStore;
+
+    public ObservableCollection<Application.Features.Auth.ShopUserDto> ShopUsers { get; } = [];
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(MaskedPinDots))]
@@ -156,19 +248,61 @@ public sealed partial class PinLoginViewModel : StatefulViewModelBase
     private Guid _selectedUserId;
 
     [ObservableProperty]
-    private string _serverAddress = "http://localhost:5050";
+    private string _serverAddress = "http://localhost:5051";
+
+    [ObservableProperty]
+    private string _shopTitle = "BillMate POS";
 
     [ObservableProperty]
     private bool _isServerSettingsOpen;
 
     public string MaskedPinDots => new string('●', PinInput.Length).PadRight(4, '○');
 
-    public PinLoginViewModel(IBillMateApi api, ClientSessionState session, INavigationService? navigation = null)
+    public PinLoginViewModel(
+        IBillMateApi api,
+        ClientSessionState session,
+        INavigationService? navigation = null,
+        Offline.OfflineLocalStore? offlineStore = null)
     {
         _api = api;
         _session = session;
         _navigation = navigation;
+        _offlineStore = offlineStore;
         _serverAddress = session.ServerBaseUrl;
+        _shopTitle = string.IsNullOrWhiteSpace(session.ShopCode)
+            ? session.BusinessName
+            : $"{session.BusinessName} ({session.ShopCode})";
+    }
+
+    [RelayCommand]
+    public async Task LoadShopUsersAsync(CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(_session.CurrentAuth?.AccessToken))
+            return;
+
+        try
+        {
+            var users = await _api.GetShopUsersAsync(ct);
+            ShopUsers.Clear();
+            foreach (var u in users)
+                ShopUsers.Add(u);
+
+            if (SelectedUserId == Guid.Empty && ShopUsers.Count > 0)
+                SelectedUserId = ShopUsers[0].Id;
+        }
+        catch
+        {
+            // Keep existing selection if offline
+        }
+    }
+
+    [RelayCommand]
+    public async Task SwitchShopAsync()
+    {
+        _session.CurrentAuth = null;
+        _session.ShopCode = null;
+        if (_navigation is not null)
+            await _navigation.NavigateToAsync("//login");
     }
 
     [RelayCommand]
@@ -216,13 +350,21 @@ public sealed partial class PinLoginViewModel : StatefulViewModelBase
         if (PinInput.Length < 4) return;
 
         var targetUserId = SelectedUserId != Guid.Empty ? (Guid?)SelectedUserId : _session.CurrentAuth?.UserId;
+        var businessId = _session.CurrentAuth?.BusinessId;
 
         try
         {
             await SafeExecuteAsync(async () =>
             {
-                var auth = await _api.PinLoginAsync(new Application.Features.Auth.PinLoginCommand(targetUserId, PinInput, _session.DeviceId), ct);
+                var auth = await _api.PinLoginAsync(
+                    new Application.Features.Auth.PinLoginCommand(targetUserId, PinInput, _session.DeviceId, businessId, _session.ShopCode),
+                    ct);
                 _session.CurrentAuth = auth;
+                _session.ShopCode = auth.ShopCode ?? _session.ShopCode;
+                _session.BusinessName = auth.BusinessName ?? _session.BusinessName;
+                if (_offlineStore is not null)
+                    await _offlineStore.EnsureTenantScopeAsync(auth.BusinessId, ct);
+
                 PinInput = string.Empty;
                 ToastMessage = $"Welcome back, {auth.FullName}!";
 
@@ -239,5 +381,72 @@ public sealed partial class PinLoginViewModel : StatefulViewModelBase
                 PinInput = string.Empty;
             }
         }
+    }
+}
+
+public sealed partial class ShopLoginViewModel : StatefulViewModelBase
+{
+    private readonly IBillMateApi _api;
+    private readonly ClientSessionState _session;
+    private readonly INavigationService? _navigation;
+    private readonly Offline.OfflineLocalStore? _offlineStore;
+
+    [ObservableProperty]
+    private string _shopCode = string.Empty;
+
+    [ObservableProperty]
+    private string _email = string.Empty;
+
+    [ObservableProperty]
+    private string _password = string.Empty;
+
+    [ObservableProperty]
+    private string _serverAddress = "http://localhost:5051";
+
+    public ShopLoginViewModel(
+        IBillMateApi api,
+        ClientSessionState session,
+        INavigationService? navigation = null,
+        Offline.OfflineLocalStore? offlineStore = null)
+    {
+        _api = api;
+        _session = session;
+        _navigation = navigation;
+        _offlineStore = offlineStore;
+        _serverAddress = session.ServerBaseUrl;
+        _shopCode = session.ShopCode ?? string.Empty;
+    }
+
+    [RelayCommand]
+    public async Task LoginAsync(CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(ShopCode) || string.IsNullOrWhiteSpace(Email) || string.IsNullOrWhiteSpace(Password))
+        {
+            ErrorMessage = "Shop Code, Email, and Password are required.";
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(ServerAddress))
+            _session.ServerBaseUrl = ServerAddress.Trim().TrimEnd('/');
+
+        await SafeExecuteAsync(async () =>
+        {
+            var auth = await _api.LoginAsync(
+                new Application.Features.Auth.LoginCommand(Email.Trim(), Password, _session.DeviceId, ShopCode.Trim().ToUpperInvariant()),
+                ct);
+
+            _session.CurrentAuth = auth;
+            _session.ShopCode = auth.ShopCode ?? ShopCode.Trim().ToUpperInvariant();
+            _session.BusinessName = auth.BusinessName ?? _session.BusinessName;
+
+            if (_offlineStore is not null)
+                await _offlineStore.EnsureTenantScopeAsync(auth.BusinessId, ct);
+
+            Password = string.Empty;
+            ToastMessage = $"Signed in to {_session.BusinessName}";
+
+            if (_navigation is not null)
+                await _navigation.NavigateToAsync("//pos");
+        });
     }
 }

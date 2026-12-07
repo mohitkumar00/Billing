@@ -24,6 +24,6 @@ public sealed class HttpCurrentUserService : ICurrentUserService
     private Guid? TryGetGuidClaim(string claimType)
     {
         var raw = _httpContextAccessor.HttpContext?.User.FindFirstValue(claimType);
-        return Guid.TryParse(raw, out var parsed) ? parsed : null;
+        return Guid.TryParse(raw, out var parsed) && parsed != Guid.Empty ? parsed : null;
     }
 }

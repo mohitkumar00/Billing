@@ -62,6 +62,35 @@ public sealed record GetGstr3bSummaryQuery(DateTimeOffset FromUtc, DateTimeOffse
 [RequirePermission("reports.gst")]
 public sealed record GetDayBookQuery(DateOnly Date) : IQuery<DayBookReportDto>;
 
+public sealed record CategorySalesDto(
+    Guid? CategoryId,
+    string CategoryName,
+    string? ParentCategoryName,
+    decimal UnitsSold,
+    decimal GrossSales,
+    decimal EstimatedCost,
+    decimal EstimatedProfit,
+    decimal MarginPercent,
+    int InvoiceCount);
+
+[RequirePermission("reports.gst")]
+public sealed record GetCategorySalesAnalyticsQuery(DateTimeOffset FromUtc, DateTimeOffset ToUtc, Guid? ParentCategoryId = null)
+    : IQuery<IReadOnlyList<CategorySalesDto>>;
+
+public sealed record DeadStockItemDto(
+    Guid ProductId,
+    string Sku,
+    string Name,
+    string? CategoryName,
+    decimal CurrentStock,
+    decimal PurchasePrice,
+    decimal StockValue,
+    DateTimeOffset? LastSoldAt,
+    int DaysSinceLastSale);
+
+[RequirePermission("reports.gst")]
+public sealed record GetDeadStockReportQuery(int DaysWithoutSale = 60) : IQuery<IReadOnlyList<DeadStockItemDto>>;
+
 [RequirePermission("reports.gst")]
 public sealed record ExportTallyXmlQuery(DateTimeOffset FromUtc, DateTimeOffset ToUtc) : IQuery<string>;
 
@@ -70,7 +99,9 @@ internal sealed class ReportHandlers :
     IRequestHandler<GetGstr1ReportQuery, Gstr1ReportDto>,
     IRequestHandler<GetGstr3bSummaryQuery, Gstr3bReportDto>,
     IRequestHandler<GetDayBookQuery, DayBookReportDto>,
-    IRequestHandler<ExportTallyXmlQuery, string>
+    IRequestHandler<ExportTallyXmlQuery, string>,
+    IRequestHandler<GetCategorySalesAnalyticsQuery, IReadOnlyList<CategorySalesDto>>,
+    IRequestHandler<GetDeadStockReportQuery, IReadOnlyList<DeadStockItemDto>>
 {
     private readonly IApplicationDbContext _db;
     private readonly ICurrentUserService _currentUser;
@@ -295,5 +326,125 @@ internal sealed class ReportHandlers :
             CashExpenses: cashExpenses,
             NetCashInHand: cashSales - cashExpenses,
             Transactions: transactions);
+    }
+
+    public async Task<IReadOnlyList<CategorySalesDto>> Handle(GetCategorySalesAnalyticsQuery request, CancellationToken ct)
+    {
+        var businessId = _currentUser.BusinessId ?? throw new UnauthorizedAppException("AUTH_003", "Missing business context.");
+
+        var invoices = await _db.Invoices.AsNoTracking()
+            .Include(i => i.Items)
+            .Where(i => i.BusinessId == businessId
+                        && i.InvoiceDate >= request.FromUtc
+                        && i.InvoiceDate <= request.ToUtc
+                        && (i.InvoiceType == InvoiceType.TaxInvoice || i.InvoiceType == InvoiceType.BillOfSupply)
+                        && (i.Status == InvoiceStatus.Confirmed || i.Status == InvoiceStatus.Partial || i.Status == InvoiceStatus.Paid))
+            .ToListAsync(ct);
+
+        var products = await _db.Products.AsNoTracking()
+            .Where(p => p.BusinessId == businessId)
+            .ToDictionaryAsync(p => p.Id, ct);
+
+        var categories = await _db.Categories.AsNoTracking()
+            .Where(c => c.BusinessId == businessId)
+            .ToDictionaryAsync(c => c.Id, ct);
+
+        var grouped = new Dictionary<Guid, (string Name, string? ParentName, decimal Units, decimal Sales, decimal Cost, HashSet<Guid> InvoiceIds)>();
+
+        foreach (var inv in invoices)
+        {
+            foreach (var item in inv.Items)
+            {
+                products.TryGetValue(item.ProductId, out var prod);
+                var catId = prod?.CategoryId ?? Guid.Empty;
+                var catName = "Uncategorized";
+                string? parentName = null;
+
+                if (catId != Guid.Empty && categories.TryGetValue(catId, out var cat))
+                {
+                    if (request.ParentCategoryId.HasValue && cat.Id != request.ParentCategoryId.Value && cat.ParentId != request.ParentCategoryId.Value)
+                        continue;
+
+                    catName = cat.Name;
+                    if (cat.ParentId.HasValue && categories.TryGetValue(cat.ParentId.Value, out var parent))
+                        parentName = parent.Name;
+                }
+                else if (request.ParentCategoryId.HasValue)
+                {
+                    continue;
+                }
+
+                if (!grouped.TryGetValue(catId, out var acc))
+                    acc = (catName, parentName, 0m, 0m, 0m, []);
+
+                acc.Units += item.Quantity;
+                acc.Sales += item.LineTotal;
+                acc.Cost += item.Quantity * (prod?.PurchasePrice ?? 0m);
+                acc.InvoiceIds.Add(inv.Id);
+                grouped[catId] = acc;
+            }
+        }
+
+        return grouped.Select(kvp =>
+        {
+            var g = kvp.Value;
+            var profit = decimal.Round(g.Sales - g.Cost, 2, MidpointRounding.AwayFromZero);
+            var margin = g.Sales > 0m ? decimal.Round((profit / g.Sales) * 100m, 2, MidpointRounding.AwayFromZero) : 0m;
+            return new CategorySalesDto(
+                kvp.Key == Guid.Empty ? null : kvp.Key,
+                g.Name,
+                g.ParentName,
+                g.Units,
+                decimal.Round(g.Sales, 2, MidpointRounding.AwayFromZero),
+                decimal.Round(g.Cost, 2, MidpointRounding.AwayFromZero),
+                profit,
+                margin,
+                g.InvoiceIds.Count);
+        })
+        .OrderByDescending(x => x.GrossSales)
+        .ThenByDescending(x => x.UnitsSold)
+        .ToArray();
+    }
+
+    public async Task<IReadOnlyList<DeadStockItemDto>> Handle(GetDeadStockReportQuery request, CancellationToken ct)
+    {
+        var businessId = _currentUser.BusinessId ?? throw new UnauthorizedAppException("AUTH_003", "Missing business context.");
+        var now = DateTimeOffset.UtcNow;
+        var cutoff = now.AddDays(-Math.Max(1, request.DaysWithoutSale));
+
+        var stockProducts = await _db.Products.AsNoTracking()
+            .Where(p => p.BusinessId == businessId && p.IsActive && !p.IsService && p.CurrentStock > 0m)
+            .ToListAsync(ct);
+
+        var categories = await _db.Categories.AsNoTracking()
+            .Where(c => c.BusinessId == businessId)
+            .ToDictionaryAsync(c => c.Id, c => c.Name, ct);
+
+        var lastSaleByProduct = await _db.Invoices.AsNoTracking()
+            .Where(i => i.BusinessId == businessId
+                        && (i.Status == InvoiceStatus.Confirmed || i.Status == InvoiceStatus.Partial || i.Status == InvoiceStatus.Paid))
+            .SelectMany(i => i.Items.Select(it => new { it.ProductId, i.InvoiceDate }))
+            .GroupBy(x => x.ProductId)
+            .Select(g => new { ProductId = g.Key, LastSoldAt = g.Max(x => x.InvoiceDate) })
+            .ToDictionaryAsync(x => x.ProductId, x => x.LastSoldAt, ct);
+
+        var result = new List<DeadStockItemDto>();
+        foreach (var p in stockProducts)
+        {
+            var hasSale = lastSaleByProduct.TryGetValue(p.Id, out var lastSold);
+            if (hasSale && lastSold > cutoff)
+                continue;
+
+            var referenceDate = hasSale ? lastSold : p.CreatedAt;
+            var days = Math.Max(0, (int)(now - referenceDate).TotalDays);
+            if (!hasSale && days < request.DaysWithoutSale)
+                continue;
+
+            var value = decimal.Round(p.CurrentStock * p.PurchasePrice, 2, MidpointRounding.AwayFromZero);
+            var catName = p.CategoryId.HasValue ? categories.GetValueOrDefault(p.CategoryId.Value) : null;
+            result.Add(new DeadStockItemDto(p.Id, p.Sku, p.Name, catName, p.CurrentStock, p.PurchasePrice, value, hasSale ? lastSold : null, days));
+        }
+
+        return result.OrderByDescending(x => x.StockValue).ThenByDescending(x => x.DaysSinceLastSale).ToArray();
     }
 }

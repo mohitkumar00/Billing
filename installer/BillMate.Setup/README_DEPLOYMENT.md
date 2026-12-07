@@ -27,6 +27,6 @@
 
 ## 3. Shop Floor Installation (< 15 Minutes)
 1. **Windows PC (Main Counter):** Run `<AppSlug>_Setup_v1.0.0.exe` as Administrator.
-   - Installs PostgreSQL 16 (if bundled), generates a unique JWT signing key, registers the `BillMateApi` Windows Service (auto-restart on crash), and opens LAN port `5050` on the Private Wi-Fi firewall.
-2. **Android Devices:** Copy the signed `.apk` onto the shop phone/tablet, install, and enter the Windows PC's local IP (e.g. `https://192.168.1.10:5050`).
+   - Installs PostgreSQL 16 (if bundled), generates a unique JWT signing key, registers the `BillMateApi` Windows Service (auto-restart on crash), and opens LAN port `5051` on the Private Wi-Fi firewall.
+2. **Android Devices:** Copy the signed `.apk` onto the shop phone/tablet, install, and enter the Windows PC's local IP (e.g. `https://192.168.1.10:5051`).
 3. **Google Drive Backup:** In **Settings → Backup**, sign in with the shop owner's Google account once so Hangfire uploads compressed `.dump.gz` snapshots every night at 11 PM IST.

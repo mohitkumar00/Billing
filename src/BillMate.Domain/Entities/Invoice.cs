@@ -225,6 +225,98 @@ public sealed class Invoice : BaseEntity, IAggregateRoot
         return CreditNote.CreateFromInvoice(this, creditNoteNumber, reason);
     }
 
+    public void Discard()
+    {
+        if (Status is not (InvoiceStatus.Draft or InvoiceStatus.Hold))
+            throw new DomainException("BILL_002", "Only draft or held invoices can be discarded.");
+
+        Status = InvoiceStatus.Cancelled;
+        RowVersion++;
+        MarkUpdated();
+    }
+
+    public void BeginRevision(Guid? customerId, string sellerStateCode, string placeOfSupplyCode, string? notes)
+    {
+        if (Status == InvoiceStatus.Cancelled)
+            throw new DomainException("BILL_002", "Cancelled invoices cannot be edited.");
+        if (string.IsNullOrWhiteSpace(placeOfSupplyCode) || placeOfSupplyCode.Trim().Length != 2)
+            throw new DomainException("VAL_052", "Valid 2-digit place of supply code is required.");
+
+        var normalizedSellerState = sellerStateCode.Trim();
+        var normalizedPos = placeOfSupplyCode.Trim();
+        CustomerId = customerId;
+        PlaceOfSupplyCode = normalizedPos;
+        IsInterState = !string.Equals(normalizedSellerState, normalizedPos, StringComparison.Ordinal);
+        Notes = notes?.Trim();
+        _items.Clear();
+    }
+
+    public InvoiceItem AddRevisionItem(
+        Guid productId,
+        string itemName,
+        string unit,
+        decimal quantity,
+        decimal unitPrice,
+        decimal discountAmount,
+        decimal gstRatePercent,
+        decimal cessRatePercent,
+        bool isTaxInclusive,
+        string? hsnSacCode = null,
+        Guid? variantId = null,
+        Guid? batchId = null)
+    {
+        if (Status == InvoiceStatus.Cancelled)
+            throw new DomainException("BILL_002", "Cancelled invoices cannot be edited.");
+
+        var breakdown = GstCalculator.CalculateLine(
+            quantity: quantity,
+            unitPrice: unitPrice,
+            discountAmount: discountAmount,
+            gstRatePercent: gstRatePercent,
+            cessRatePercent: cessRatePercent,
+            isTaxInclusive: isTaxInclusive,
+            isInterState: IsInterState,
+            isCompositionScheme: IsCompositionScheme);
+
+        var item = InvoiceItem.Create(
+            businessId: BusinessId,
+            invoiceId: Id,
+            productId: productId,
+            itemName: itemName,
+            hsnSacCode: hsnSacCode,
+            unit: unit,
+            quantity: quantity,
+            unitPrice: unitPrice,
+            discountAmount: discountAmount,
+            breakdown: breakdown,
+            variantId: variantId,
+            batchId: batchId);
+
+        _items.Add(item);
+        return item;
+    }
+
+    public void CompleteRevision()
+    {
+        if (_items.Count == 0)
+            throw new DomainException("BILL_004", "Invoice must have at least one line item.");
+
+        RecalculateTotals();
+        if (Status is not (InvoiceStatus.Draft or InvoiceStatus.Hold))
+        {
+            if (GrandTotal < AmountPaid)
+                throw new DomainException("BILL_010", $"Updated invoice total (₹{GrandTotal:N2}) cannot be less than amount already paid (₹{AmountPaid:N2}).");
+
+            Status = AmountPaid >= GrandTotal && GrandTotal > 0m
+                ? InvoiceStatus.Paid
+                : AmountPaid > 0m
+                    ? InvoiceStatus.Partial
+                    : InvoiceStatus.Confirmed;
+        }
+        RowVersion++;
+        MarkUpdated();
+    }
+
     private void EnsureMutable()
     {
         if (Status is not (InvoiceStatus.Draft or InvoiceStatus.Hold))

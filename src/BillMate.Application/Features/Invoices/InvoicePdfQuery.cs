@@ -1,5 +1,6 @@
 using BillMate.Application.Common.Exceptions;
 using BillMate.Application.Common.Interfaces;
+using BillMate.Application.Common.Security;
 using BillMate.Domain.ValueObjects;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
@@ -8,8 +9,10 @@ namespace BillMate.Application.Features.Invoices;
 
 public sealed record InvoicePdfResult(byte[] Content, string FileName, string ContentType);
 
+[RequirePermission("invoices.create")]
 public sealed record GetInvoicePdfQuery(Guid InvoiceId, InvoicePageFormat Format = InvoicePageFormat.A4) : IQuery<InvoicePdfResult>;
 
+[RequirePermission("invoices.create")]
 public sealed record GetThermalReceiptBytesQuery(Guid InvoiceId, int PaperWidthMm = 80, bool OpenCashDrawer = false) : IQuery<byte[]>;
 
 internal sealed class InvoicePrintHandlers :

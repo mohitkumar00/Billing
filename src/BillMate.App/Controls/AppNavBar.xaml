@@ -77,6 +77,15 @@
                         HeightRequest="38"
                         Clicked="OnInventoryClicked" />
 
+                <Button x:Name="BtnPurchases"
+                        Text="🛍️ Purchases"
+                        FontSize="13" FontAttributes="Bold"
+                        CornerRadius="8"
+                        Padding="14,8"
+                        MinimumHeightRequest="38"
+                        HeightRequest="38"
+                        Clicked="OnPurchasesClicked" />
+
                 <!-- Tax & Reports Tab -->
                 <Button x:Name="BtnReports"
                         Text="📈 Tax &amp; Reports"
@@ -86,16 +95,6 @@
                         MinimumHeightRequest="38"
                         HeightRequest="38"
                         Clicked="OnReportsClicked" />
-
-                <!-- Restore Backup Tab -->
-                <Button x:Name="BtnRestore"
-                        Text="💾 Backup"
-                        FontSize="13" FontAttributes="Bold"
-                        CornerRadius="8"
-                        Padding="14,8"
-                        MinimumHeightRequest="38"
-                        HeightRequest="38"
-                        Clicked="OnRestoreClicked" />
             </HorizontalStackLayout>
 
             <!-- 3. Right: Active Cashier & Counter Status -->

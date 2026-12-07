@@ -1,0 +1,66 @@
+@page "/login"
+@inject AdminApiClient Api
+@inject AdminAuthState Auth
+@inject NavigationManager Nav
+
+<div class="auth-wrapper">
+    <div class="card auth-card">
+        <h2>Super Admin Sign In</h2>
+        <p class="muted">Manage hosted BillMate shops, onboarding, and subscriptions.</p>
+
+        @if (!string.IsNullOrEmpty(_error))
+        {
+            <div class="alert alert-error">@_error</div>
+        }
+
+        <div class="form-group">
+            <label>Email</label>
+            <input type="email" @bind="_email" placeholder="superadmin@billmate.local" />
+        </div>
+        <div class="form-group">
+            <label>Password</label>
+            <input type="password" @bind="_password" placeholder="Enter password" />
+        </div>
+
+        <button class="btn btn-primary full-width" disabled="@_busy" @onclick="SubmitAsync">
+            @(_busy ? "Signing in..." : "Sign In")
+        </button>
+    </div>
+</div>
+
+@code {
+    private string _email = "superadmin@billmate.local";
+    private string _password = string.Empty;
+    private string? _error;
+    private bool _busy;
+
+    protected override void OnInitialized()
+    {
+        if (Auth.IsAuthenticated)
+            Nav.NavigateTo("/");
+    }
+
+    private async Task SubmitAsync()
+    {
+        _error = null;
+        _busy = true;
+        try
+        {
+            var ok = await Api.LoginAsync(_email, _password);
+            if (!ok)
+            {
+                _error = "Invalid super admin credentials.";
+                return;
+            }
+            Nav.NavigateTo("/");
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

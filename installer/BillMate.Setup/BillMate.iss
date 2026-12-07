@@ -56,13 +56,13 @@ Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -Com
 ; 3. Register and start BillMateApi Windows Service with automatic crash recovery (< 2 min NFR)
 Filename: "sc.exe"; Parameters: "stop BillMateApi"; Flags: runhidden waituntilterminated
 Filename: "sc.exe"; Parameters: "delete BillMateApi"; Flags: runhidden waituntilterminated
-Filename: "sc.exe"; Parameters: "create BillMateApi binPath= ""\""{app}\Api\BillMate.Api.exe\"" --urls https://0.0.0.0:5050"" start= auto DisplayName= ""{#AppName} Server"""; Flags: runhidden waituntilterminated
+Filename: "sc.exe"; Parameters: "create BillMateApi binPath= ""\""{app}\Api\BillMate.Api.exe\"" --urls https://0.0.0.0:5051"" start= auto DisplayName= ""{#AppName} Server"""; Flags: runhidden waituntilterminated
 Filename: "sc.exe"; Parameters: "failure BillMateApi reset= 86400 actions= restart/5000/restart/15000/restart/30000"; Flags: runhidden waituntilterminated
 Filename: "sc.exe"; Parameters: "start BillMateApi"; StatusMsg: "Starting {#AppName} background service..."; Flags: runhidden waituntilterminated
 
-; 4. Open Private/LAN Firewall port 5050 for Android tablets/phones
+; 4. Open Private/LAN Firewall port 5051 for Android tablets/phones
 Filename: "netsh.exe"; Parameters: "advfirewall firewall delete rule name=""BillMate LAN API"""; Flags: runhidden waituntilterminated
-Filename: "netsh.exe"; Parameters: "advfirewall firewall add rule name=""BillMate LAN API"" dir=in action=allow protocol=TCP localport=5050 profile=private"; Flags: runhidden waituntilterminated
+Filename: "netsh.exe"; Parameters: "advfirewall firewall add rule name=""BillMate LAN API"" dir=in action=allow protocol=TCP localport=5051 profile=private"; Flags: runhidden waituntilterminated
 
 [UninstallRun]
 Filename: "sc.exe"; Parameters: "stop BillMateApi"; Flags: runhidden waituntilterminated

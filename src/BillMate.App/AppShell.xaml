@@ -10,6 +10,10 @@
        Shell.TitleColor="#FFFFFF"
        Title="BillMate Retail POS &amp; Billing">
 
+    <FlyoutItem Route="login">
+        <ShellContent ContentTemplate="{DataTemplate views:ShopLoginPage}" />
+    </FlyoutItem>
+
     <FlyoutItem Route="dashboard">
         <ShellContent ContentTemplate="{DataTemplate views:DashboardPage}" />
     </FlyoutItem>
@@ -30,12 +34,12 @@
         <ShellContent ContentTemplate="{DataTemplate views:InventoryPage}" />
     </FlyoutItem>
 
-    <FlyoutItem Route="reports">
-        <ShellContent ContentTemplate="{DataTemplate views:ReportsPage}" />
+    <FlyoutItem Route="purchases">
+        <ShellContent ContentTemplate="{DataTemplate views:PurchasesPage}" />
     </FlyoutItem>
 
-    <FlyoutItem Route="restore">
-        <ShellContent ContentTemplate="{DataTemplate views:RestoreWizardPage}" />
+    <FlyoutItem Route="reports">
+        <ShellContent ContentTemplate="{DataTemplate views:ReportsPage}" />
     </FlyoutItem>
 
     <FlyoutItem Route="pinlogin">

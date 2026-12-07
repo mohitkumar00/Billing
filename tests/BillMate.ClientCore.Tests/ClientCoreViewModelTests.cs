@@ -44,7 +44,7 @@ public sealed class ClientCoreViewModelTests : IAsyncLifetime
         var product = new ProductDto(Guid.NewGuid(), "SKU-1", "890123", "Masala Chai 250g", "PCS", "0902", Guid.NewGuid(), 5m, 100m, 110m, 20m, 5m, false, false, true, 1);
 
         // 1. Online search caches product locally
-        api.SearchProductsAsync(Arg.Any<string?>(), 60, Arg.Any<CancellationToken>())
+        api.SearchProductsAsync(Arg.Any<string?>(), 60, Arg.Any<Guid?>(), Arg.Any<CancellationToken>())
             .Returns([product]);
         var vm = new PosViewModel(api, _localStore, session);
         await vm.SearchCatalogCommand.ExecuteAsync(null);
@@ -288,9 +288,9 @@ public sealed class ClientCoreViewModelTests : IAsyncLifetime
         Assert.True(vm.IsEmpty); // No recent invoices -> triggers Empty State UI
         Assert.False(vm.HasError);
 
-        vm.CommandSearchQuery = "Restore";
+        vm.CommandSearchQuery = "Reports";
         Assert.Single(vm.FilteredCommands);
-        Assert.Equal("restore", vm.FilteredCommands[0].RouteKey);
+        Assert.Equal("reports", vm.FilteredCommands[0].RouteKey);
     }
 
     [Fact]
@@ -403,5 +403,102 @@ public sealed class ClientCoreViewModelTests : IAsyncLifetime
         await vm.CancelSelectedInvoiceCommand.ExecuteAsync(null);
 
         await api.Received(1).CancelInvoiceAsync(invoiceId, Arg.Is<CancelInvoiceBody>(b => b.Reason == "Wrong bill"), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task RestoreWizardViewModel_LoadsAndSavesBackupSchedule_AndConnectsDrive()
+    {
+        var api = Substitute.For<IBillMateApi>();
+        var oauth = Substitute.For<IDriveOAuthService>();
+
+        api.GetBackupHistoryAsync(Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(Array.Empty<BillMate.Application.Features.Backup.BackupLogDto>());
+        api.GetBackupScheduleAsync(Arg.Any<CancellationToken>())
+            .Returns(new BillMate.Application.Features.Backup.BackupScheduleDto(true, "21:30", BackupTarget.GoogleDrive, false));
+        api.ListDriveBackupsAsync(Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<IReadOnlyList<BillMate.Application.Common.Interfaces.DriveBackupFileDto>>(new InvalidOperationException("Not connected")));
+        api.UpdateBackupScheduleAsync(Arg.Any<BillMate.Application.Features.Backup.UpdateBackupScheduleCommand>(), Arg.Any<CancellationToken>())
+            .Returns(call => new BillMate.Application.Features.Backup.BackupScheduleDto(
+                call.Arg<BillMate.Application.Features.Backup.UpdateBackupScheduleCommand>().Enabled,
+                call.Arg<BillMate.Application.Features.Backup.UpdateBackupScheduleCommand>().Time,
+                call.Arg<BillMate.Application.Features.Backup.UpdateBackupScheduleCommand>().Target,
+                true));
+
+        var vm = new RestoreWizardViewModel(api, oauth);
+        await vm.LoadBackupsCommand.ExecuteAsync(null);
+
+        Assert.True(vm.IsAutoBackupEnabled);
+        Assert.Equal(new TimeSpan(21, 30, 0), vm.BackupTime);
+        Assert.Equal(BackupTarget.GoogleDrive, vm.SelectedBackupTarget);
+
+        await vm.ConnectGoogleDriveCommand.ExecuteAsync(null);
+        await oauth.Received(1).ConnectAsync(api, Arg.Any<CancellationToken>());
+
+        vm.BackupTime = new TimeSpan(2, 15, 0);
+        await vm.SaveBackupScheduleCommand.ExecuteAsync(null);
+        await api.Received(1).UpdateBackupScheduleAsync(
+            Arg.Is<BillMate.Application.Features.Backup.UpdateBackupScheduleCommand>(c => c.Enabled && c.Time == "02:15" && c.Target == BackupTarget.GoogleDrive),
+            Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task InventoryViewModel_LoadsTenantTaxSlabs_AndCreatesProductWithSelectedSlabId()
+    {
+        var api = Substitute.For<IBillMateApi>();
+        var tenantSlab0Id = Guid.NewGuid();
+        var tenantSlab18Id = Guid.NewGuid();
+
+        api.GetTaxSlabsAsync(Arg.Any<CancellationToken>())
+            .Returns(
+            [
+                new TaxSlabDto(tenantSlab0Id, "GST 0% (Exempt)", 0m, 0m, 0m, 0m, false),
+                new TaxSlabDto(tenantSlab18Id, "GST 18%", 18m, 9m, 9m, 18m, true)
+            ]);
+        api.GetCategoriesAsync(Arg.Any<CancellationToken>())
+            .Returns(Array.Empty<BillMate.Application.Features.Categories.CategoryDto>());
+        api.SearchProductsAsync(Arg.Any<string?>(), Arg.Any<int>(), Arg.Any<Guid?>(), Arg.Any<CancellationToken>())
+            .Returns(Array.Empty<ProductDto>());
+        api.CreateProductAsync(Arg.Any<CreateProductCommand>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                var cmd = call.Arg<CreateProductCommand>();
+                return new ProductDto(
+                    Guid.NewGuid(),
+                    cmd.Sku,
+                    cmd.Barcode,
+                    cmd.Name,
+                    cmd.Unit,
+                    cmd.HsnSacCode,
+                    cmd.TaxSlabId,
+                    18m,
+                    cmd.SellingPrice,
+                    cmd.Mrp,
+                    cmd.OpeningStock,
+                    cmd.LowStockThreshold,
+                    cmd.IsService,
+                    cmd.IsTaxInclusive,
+                    false,
+                    1);
+            });
+
+        var vm = new InventoryViewModel(api);
+        await vm.LoadInventoryCommand.ExecuteAsync(null);
+
+        Assert.Equal(2, vm.TaxSlabs.Count);
+        Assert.NotNull(vm.SelectedTaxSlab);
+        Assert.Equal(tenantSlab18Id, vm.SelectedTaxSlab!.Id);
+
+        vm.OpenNewProductDialogCommand.Execute(null);
+        vm.NewProductName = "Basmati Rice";
+        vm.NewProductSku = "RICE-01";
+        vm.NewProductSellingPrice = 120m;
+        vm.NewProductOpeningStock = 10m;
+
+        await vm.SubmitNewProductCommand.ExecuteAsync(null);
+
+        await api.Received(1).CreateProductAsync(
+            Arg.Is<CreateProductCommand>(c => c.TaxSlabId == tenantSlab18Id && c.Name == "Basmati Rice" && c.Sku == "RICE-01"),
+            Arg.Any<CancellationToken>());
+        Assert.False(vm.IsNewProductDialogOpen);
     }
 }

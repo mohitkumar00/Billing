@@ -45,6 +45,30 @@ public sealed class Supplier : BaseEntity, IAggregateRoot
             PaymentTermsDays = paymentTermsDays
         };
     }
+
+    public void AddPayable(decimal amount)
+    {
+        if (amount < 0m)
+            throw new DomainException("VAL_094", "Payable amount cannot be negative.");
+        OutstandingPayable = decimal.Round(OutstandingPayable + amount, 2, MidpointRounding.AwayFromZero);
+        MarkUpdated();
+    }
+
+    public void RecordPayment(decimal amount)
+    {
+        if (amount <= 0m)
+            throw new DomainException("VAL_095", "Payment amount must be greater than zero.");
+        OutstandingPayable = decimal.Round(Math.Max(0m, OutstandingPayable - amount), 2, MidpointRounding.AwayFromZero);
+        MarkUpdated();
+    }
+
+    public void ReversePayable(decimal amount)
+    {
+        if (amount <= 0m)
+            return;
+        OutstandingPayable = decimal.Round(Math.Max(0m, OutstandingPayable - amount), 2, MidpointRounding.AwayFromZero);
+        MarkUpdated();
+    }
 }
 
 public sealed class PurchaseOrder : BaseEntity, IAggregateRoot
@@ -60,19 +84,30 @@ public sealed class PurchaseOrder : BaseEntity, IAggregateRoot
     public decimal TaxableAmount { get; private set; }
     public decimal TaxTotal { get; private set; }
     public decimal GrandTotal { get; private set; }
+    public decimal AmountPaid { get; private set; }
+    public decimal AmountDue { get; private set; }
+    public PurchasePaymentStatus PaymentStatus { get; private set; } = PurchasePaymentStatus.Unpaid;
+    public string? BillDocumentPath { get; private set; }
     public string? Notes { get; private set; }
 
     public IReadOnlyCollection<PurchaseOrderItem> Items => _items.AsReadOnly();
 
     private PurchaseOrder() { }
 
-    public static PurchaseOrder Create(Guid businessId, Guid supplierId, string poNumber, string? notes = null) => new()
+    public static PurchaseOrder Create(Guid businessId, Guid supplierId, string poNumber, string? notes = null, string? billDocumentPath = null) => new()
     {
         BusinessId = businessId,
         SupplierId = supplierId,
         PoNumber = poNumber.Trim().ToUpperInvariant(),
-        Notes = notes?.Trim()
+        Notes = notes?.Trim(),
+        BillDocumentPath = string.IsNullOrWhiteSpace(billDocumentPath) ? null : billDocumentPath.Trim()
     };
+
+    public void SetBillDocument(string? billDocumentPath)
+    {
+        BillDocumentPath = string.IsNullOrWhiteSpace(billDocumentPath) ? null : billDocumentPath.Trim();
+        MarkUpdated();
+    }
 
     public PurchaseOrderItem AddItem(Guid productId, decimal orderedQty, decimal unitCost, decimal taxAmount, Guid? variantId = null)
     {
@@ -80,6 +115,28 @@ public sealed class PurchaseOrder : BaseEntity, IAggregateRoot
         _items.Add(item);
         Recalculate();
         return item;
+    }
+
+    public void UpdateDetails(Guid supplierId, string? notes = null)
+    {
+        if (Status is not (PurchaseOrderStatus.Draft or PurchaseOrderStatus.Ordered))
+            throw new DomainException("PO_005", "Only draft or ordered purchase orders can be edited.");
+
+        SupplierId = supplierId;
+        Notes = notes?.Trim();
+        _items.Clear();
+        Recalculate();
+        MarkUpdated();
+    }
+
+    public void Cancel()
+    {
+        if (Status == PurchaseOrderStatus.Cancelled)
+            throw new DomainException("PO_003", "Purchase order is already cancelled.");
+
+        Status = PurchaseOrderStatus.Cancelled;
+        AmountDue = 0m;
+        MarkUpdated();
     }
 
     public void MarkReceived(string? supplierInvoiceNo = null)
@@ -92,7 +149,29 @@ public sealed class PurchaseOrder : BaseEntity, IAggregateRoot
         Status = PurchaseOrderStatus.Received;
         ReceivedDate = DateOnly.FromDateTime(DateTime.UtcNow);
         SupplierInvoiceNo = supplierInvoiceNo?.Trim();
+        AmountDue = decimal.Round(Math.Max(0m, GrandTotal - AmountPaid), 2, MidpointRounding.AwayFromZero);
+        UpdatePaymentStatus();
         MarkUpdated();
+    }
+
+    public void ApplyPayment(decimal amount)
+    {
+        if (amount <= 0m)
+            throw new DomainException("VAL_095", "Payment amount must be greater than zero.");
+        if (Status == PurchaseOrderStatus.Cancelled)
+            throw new DomainException("PO_002", "Cancelled purchase order cannot receive payments.");
+
+        AmountPaid = decimal.Round(Math.Min(GrandTotal, AmountPaid + amount), 2, MidpointRounding.AwayFromZero);
+        AmountDue = decimal.Round(Math.Max(0m, GrandTotal - AmountPaid), 2, MidpointRounding.AwayFromZero);
+        UpdatePaymentStatus();
+        MarkUpdated();
+    }
+
+    private void UpdatePaymentStatus()
+    {
+        PaymentStatus = AmountDue <= 0m && GrandTotal > 0m
+            ? PurchasePaymentStatus.Paid
+            : (AmountPaid > 0m ? PurchasePaymentStatus.Partial : PurchasePaymentStatus.Unpaid);
     }
 
     private void Recalculate()
@@ -100,6 +179,49 @@ public sealed class PurchaseOrder : BaseEntity, IAggregateRoot
         TaxableAmount = decimal.Round(_items.Sum(i => i.OrderedQty * i.UnitCost), 2, MidpointRounding.AwayFromZero);
         TaxTotal = decimal.Round(_items.Sum(i => i.TaxAmount), 2, MidpointRounding.AwayFromZero);
         GrandTotal = decimal.Round(TaxableAmount + TaxTotal, 2, MidpointRounding.AwayFromZero);
+        AmountDue = decimal.Round(Math.Max(0m, GrandTotal - AmountPaid), 2, MidpointRounding.AwayFromZero);
+    }
+}
+
+public sealed class SupplierPayment : BaseEntity
+{
+    public Guid SupplierId { get; private set; }
+    public Guid? PurchaseOrderId { get; private set; }
+    public PaymentMode PaymentMode { get; private set; }
+    public decimal Amount { get; private set; }
+    public DateTimeOffset PaidAt { get; private set; } = DateTimeOffset.UtcNow;
+    public string? ReferenceNumber { get; private set; }
+    public string? Notes { get; private set; }
+    public Guid RecordedByUserId { get; private set; }
+
+    private SupplierPayment() { }
+
+    public static SupplierPayment Create(
+        Guid businessId,
+        Guid supplierId,
+        PaymentMode paymentMode,
+        decimal amount,
+        Guid recordedByUserId,
+        Guid? purchaseOrderId = null,
+        string? referenceNumber = null,
+        string? notes = null,
+        DateTimeOffset? paidAt = null)
+    {
+        if (amount <= 0m)
+            throw new DomainException("VAL_095", "Supplier payment amount must be greater than zero.");
+
+        return new SupplierPayment
+        {
+            BusinessId = businessId,
+            SupplierId = supplierId,
+            PurchaseOrderId = purchaseOrderId,
+            PaymentMode = paymentMode,
+            Amount = decimal.Round(amount, 2, MidpointRounding.AwayFromZero),
+            PaidAt = paidAt ?? DateTimeOffset.UtcNow,
+            ReferenceNumber = string.IsNullOrWhiteSpace(referenceNumber) ? null : referenceNumber.Trim(),
+            Notes = string.IsNullOrWhiteSpace(notes) ? null : notes.Trim(),
+            RecordedByUserId = recordedByUserId
+        };
     }
 }
 
@@ -127,6 +249,10 @@ public sealed class PurchaseOrderItem : BaseEntity
     {
         if (orderedQty <= 0m)
             throw new DomainException("VAL_091", "Ordered quantity must be greater than zero.");
+        if (unitCost < 0m)
+            throw new DomainException("VAL_096", "Unit cost cannot be negative.");
+        if (taxAmount < 0m)
+            throw new DomainException("VAL_097", "Tax amount cannot be negative.");
 
         var lineTotal = decimal.Round(orderedQty * unitCost + taxAmount, 2, MidpointRounding.AwayFromZero);
         return new PurchaseOrderItem

@@ -48,7 +48,8 @@ public sealed class Product : BaseEntity, IAggregateRoot
         bool isService = false,
         bool isTaxInclusive = true,
         bool isRcmApplicable = false,
-        string? imagePath = null)
+        string? imagePath = null,
+        Guid? categoryId = null)
     {
         if (string.IsNullOrWhiteSpace(sku))
             throw new DomainException("VAL_030", "Product SKU is required.");
@@ -62,6 +63,7 @@ public sealed class Product : BaseEntity, IAggregateRoot
         return new Product
         {
             BusinessId = businessId,
+            CategoryId = categoryId,
             TaxSlabId = taxSlabId,
             Sku = sku.Trim().ToUpperInvariant(),
             Barcode = string.IsNullOrWhiteSpace(barcode) ? null : barcode.Trim(),
@@ -78,6 +80,13 @@ public sealed class Product : BaseEntity, IAggregateRoot
             LowStockThreshold = lowStockThreshold,
             ImagePath = string.IsNullOrWhiteSpace(imagePath) ? null : imagePath.Trim()
         };
+    }
+
+    public void SetCategory(Guid? categoryId)
+    {
+        CategoryId = categoryId;
+        RowVersion++;
+        MarkUpdated();
     }
 
     public void SetImage(string? imagePath)

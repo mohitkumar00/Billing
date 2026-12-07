@@ -131,4 +131,12 @@ public partial class InventoryPage : ContentPage
             await DisplayAlert("Import Error", $"Error reading Excel/CSV file: {ex.Message}", "OK");
         }
     }
+
+    private void OnOpenCategoryDialogClicked(object? sender, EventArgs e) => _vm.IsCategoryDialogOpen = true;
+    private void OnCloseCategoryDialogClicked(object? sender, EventArgs e) => _vm.IsCategoryDialogOpen = false;
+    private void OnClearCategoryFilterClicked(object? sender, EventArgs e)
+    {
+        _vm.SelectedParentCategory = null;
+        _vm.SelectedSubCategory = null;
+    }
 }

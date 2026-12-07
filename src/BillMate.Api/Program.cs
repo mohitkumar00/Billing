@@ -1,8 +1,8 @@
 using System.Text;
+using System.Text.Json.Serialization;
 using System.Threading.RateLimiting;
 using BillMate.Api.Endpoints;
 using BillMate.Api.Hubs;
-using BillMate.Api.Jobs;
 using BillMate.Api.Middleware;
 using BillMate.Api.Services;
 using BillMate.Application;
@@ -11,9 +11,8 @@ using BillMate.Infrastructure;
 using BillMate.Infrastructure.Persistence;
 using BillMate.Infrastructure.Persistence.Seed;
 using BillMate.Infrastructure.Services;
-using Hangfire;
-using Hangfire.PostgreSql;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
@@ -23,7 +22,7 @@ using Serilog.Events;
 
 var builder = WebApplication.CreateBuilder(args);
 
-builder.WebHost.UseUrls(builder.Configuration["Urls"] ?? "http://localhost:5050");
+builder.WebHost.UseUrls(builder.Configuration["Urls"] ?? "http://localhost:5051");
 if (Microsoft.Extensions.Hosting.WindowsServices.WindowsServiceHelpers.IsWindowsService())
 {
     builder.Host.UseWindowsService(options => options.ServiceName = "BillMateApi");
@@ -46,13 +45,49 @@ builder.Host.UseSerilog((ctx, lc) => lc
         fileSizeLimitBytes: 20 * 1024 * 1024));
 
 builder.Services.AddHttpContextAccessor();
+builder.Services.AddScoped<ITenantContext, HttpTenantContext>();
 builder.Services.AddScoped<ICurrentUserService, HttpCurrentUserService>();
+builder.Services.AddSingleton(
+    builder.Configuration.GetSection(BillMate.Application.Features.SuperAdmin.SuperAdminOptions.SectionName)
+        .Get<BillMate.Application.Features.SuperAdmin.SuperAdminOptions>()
+    ?? new BillMate.Application.Features.SuperAdmin.SuperAdminOptions());
 builder.Services.AddApplication();
 builder.Services.AddInfrastructure(builder.Configuration);
+builder.Services.AddCors(options =>
+{
+    options.AddPolicy("AdminPortal", policy =>
+    {
+        var origins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];
+        if (origins.Length > 0)
+            policy.WithOrigins(origins).AllowAnyHeader().AllowAnyMethod();
+        else if (builder.Environment.IsDevelopment())
+            policy.AllowAnyOrigin().AllowAnyHeader().AllowAnyMethod();
+    });
+});
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+});
 builder.Services.AddOpenApi();
+builder.Services.ConfigureHttpJsonOptions(options =>
+    options.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 
 // JWT Bearer Authentication (+ SignalR query-string token extraction)
 var jwt = builder.Configuration.GetSection(JwtOptions.SectionName).Get<JwtOptions>() ?? new JwtOptions();
+const string DevJwtPlaceholder = "BillMate_Default_Dev_Signing_Key_Change_In_Prod_32BytesMin!";
+if (!builder.Environment.IsDevelopment())
+{
+    if (string.IsNullOrWhiteSpace(jwt.SigningKey) ||
+        string.Equals(jwt.SigningKey, DevJwtPlaceholder, StringComparison.Ordinal) ||
+        Encoding.UTF8.GetByteCount(jwt.SigningKey) < 32)
+    {
+        throw new InvalidOperationException("Jwt:SigningKey must be configured with at least 32 bytes (and must not use the dev placeholder) outside Development.");
+    }
+}
+else if (string.IsNullOrWhiteSpace(jwt.SigningKey))
+{
+    jwt.SigningKey = DevJwtPlaceholder;
+}
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(options =>
     {
@@ -81,7 +116,16 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
         };
     });
 
-builder.Services.AddAuthorization();
+builder.Services.AddAuthorization(options =>
+{
+    options.AddPolicy("SuperAdmin", policy => policy.RequireRole("SUPER_ADMIN"));
+    options.AddPolicy("TenantUser", policy => policy
+        .RequireAuthenticatedUser()
+        .RequireAssertion(ctx =>
+            !ctx.User.IsInRole("SUPER_ADMIN") &&
+            Guid.TryParse(ctx.User.FindFirst("business_id")?.Value, out var bid) &&
+            bid != Guid.Empty));
+});
 
 // Rate Limiting on /auth/* (10 requests/min per IP)
 builder.Services.AddRateLimiter(options =>
@@ -101,24 +145,6 @@ builder.Services.AddRateLimiter(options =>
 // SignalR Real-time LAN Sync
 builder.Services.AddSignalR();
 builder.Services.AddSingleton<ISyncBroadcaster, SignalRSyncBroadcaster>();
-
-// Hangfire Background Jobs (PostgreSQL storage)
-var hangfireEnabled = builder.Configuration.GetValue("Hangfire:Enabled", true);
-var connStr = builder.Configuration.GetConnectionString("DefaultConnection")
-    ?? "Host=localhost;Port=5432;Database=billmatedb;Username=postgres;Password=admin";
-
-if (hangfireEnabled)
-{
-    builder.Services.AddHangfire(cfg => cfg
-        .SetDataCompatibilityLevel(CompatibilityLevel.Version_180)
-        .UseSimpleAssemblyNameTypeSerializer()
-        .UseRecommendedSerializerSettings()
-        .UsePostgreSqlStorage(opts => opts.UseNpgsqlConnection(connStr), new Hangfire.PostgreSql.PostgreSqlStorageOptions
-        {
-            DistributedLockTimeout = TimeSpan.FromSeconds(5)
-        }));
-    builder.Services.AddHangfireServer();
-}
 
 // HealthChecks (PostgreSQL + Minimum 1 GB free disk space)
 builder.Services.AddHealthChecks()
@@ -143,9 +169,44 @@ if (app.Environment.IsDevelopment())
     app.MapOpenApi();
 }
 
+app.UseForwardedHeaders();
 app.UseRateLimiter();
+app.UseCors("AdminPortal");
 app.UseAuthentication();
 app.UseAuthorization();
+
+// Reject API requests for suspended or expired shops
+app.Use(async (context, next) =>
+{
+    if (context.User.Identity?.IsAuthenticated == true && !context.User.IsInRole("SUPER_ADMIN"))
+    {
+        var bizClaim = context.User.FindFirst("business_id")?.Value;
+        if (Guid.TryParse(bizClaim, out var bizId) && bizId != Guid.Empty)
+        {
+            var db = context.RequestServices.GetRequiredService<AppDbContext>();
+            var tenant = context.RequestServices.GetRequiredService<ITenantContext>();
+            using var _ = tenant.BeginBypass();
+            var biz = await db.Businesses.AsNoTracking()
+                .Where(b => b.Id == bizId)
+                .Select(b => new { b.Status, b.SubscriptionExpiresAt })
+                .FirstOrDefaultAsync(context.RequestAborted);
+
+            if (biz is null ||
+                biz.Status == BillMate.Domain.Enums.BusinessStatus.Suspended ||
+                (biz.SubscriptionExpiresAt.HasValue && biz.SubscriptionExpiresAt.Value <= DateTimeOffset.UtcNow))
+            {
+                context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                await context.Response.WriteAsJsonAsync(new
+                {
+                    code = "AUTH_004",
+                    message = "Shop subscription is suspended or expired."
+                }, context.RequestAborted);
+                return;
+            }
+        }
+    }
+    await next();
+});
 
 app.MapHealthChecks("/health");
 app.MapGet("/health/ping", () => Results.Ok(new { status = "ok", service = "BillMate.Api" }));
@@ -155,6 +216,7 @@ app.MapHub<SyncHub>("/hubs/sync");
 if (builder.Configuration.GetValue("Database:AutoMigrateOnStartup", false))
 {
     using var scope = app.Services.CreateScope();
+    using var _ = scope.ServiceProvider.GetRequiredService<ITenantContext>().BeginBypass();
     var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
     await db.Database.MigrateAsync();
 
@@ -162,31 +224,6 @@ if (builder.Configuration.GetValue("Database:AutoMigrateOnStartup", false))
     {
         var hasher = scope.ServiceProvider.GetRequiredService<IPasswordHasher>();
         await DatabaseSeeder.SeedDefaultsAsync(db, hasher);
-    }
-}
-
-if (hangfireEnabled)
-{
-    try
-    {
-        using var scope = app.Services.CreateScope();
-        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-        await db.Database.ExecuteSqlRawAsync("TRUNCATE TABLE hangfire.lock;");
-    }
-    catch { }
-
-    try
-    {
-        var recurringJobs = app.Services.GetRequiredService<IRecurringJobManager>();
-        recurringJobs.AddOrUpdate<NightlyBackupJob>(
-            "billmate-nightly-backup",
-            job => job.ExecuteAsync(CancellationToken.None),
-            Cron.Daily(23, 0),
-            new RecurringJobOptions { TimeZone = TimeZoneInfo.Local });
-    }
-    catch (Exception ex)
-    {
-        Serilog.Log.Warning(ex, "Failed to schedule recurring nightly backup job.");
     }
 }
 

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.IO.Compression;
 using System.Text;
+using System.Xml;
 using System.Xml.Linq;
 using BillMate.Application.Features.Products;
 
@@ -11,10 +12,10 @@ public static class ExcelImportService
     public static string GetSampleCsvTemplate()
     {
         var sb = new StringBuilder();
-        sb.AppendLine("Name,SKU,Barcode,SellingPrice,PurchasePrice,MRP,OpeningStock,GST%,Unit,HSN");
-        sb.AppendLine("Basmati Rice 5kg,RICE-5KG,8901234567890,450.00,380.00,500.00,25,5,PCS,100630");
-        sb.AppendLine("Amul Butter 500g,AMUL-500G,8901234567891,275.00,240.00,285.00,40,12,PCS,040510");
-        sb.AppendLine("Tata Tea Gold 1kg,TEA-1KG,8901234567892,540.00,460.00,590.00,30,5,PCS,090240");
+        sb.AppendLine("Name,SKU,Barcode,Category,SubCategory,SellingPrice,PurchasePrice,MRP,OpeningStock,LowStockThreshold,GST%,Unit,HSN,IsService,IsTaxInclusive");
+        sb.AppendLine("Basmati Rice 5kg,RICE-5KG,8901234567890,Groceries,Staples & Grains,450.00,380.00,500.00,25,5,5,PCS,100630,false,true");
+        sb.AppendLine("Amul Butter 500g,AMUL-500G,8901234567891,Dairy & Bakery,Butter & Cheese,275.00,240.00,285.00,40,10,12,PCS,040510,false,true");
+        sb.AppendLine("Tata Tea Gold 1kg,TEA-1KG,8901234567892,Beverages,Tea & Coffee,540.00,460.00,590.00,30,5,5,PCS,090240,false,true");
         return sb.ToString();
     }
 
@@ -53,7 +54,7 @@ public static class ExcelImportService
         if (sharedStringsEntry != null)
         {
             using var ssStream = sharedStringsEntry.Open();
-            var ssDoc = XDocument.Load(ssStream);
+            var ssDoc = LoadXmlSafe(ssStream, sharedStringsEntry.Length);
             XNamespace ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
             foreach (var si in ssDoc.Descendants(ns + "si"))
             {
@@ -70,7 +71,7 @@ public static class ExcelImportService
         }
 
         using var sheetStream = sheetEntry.Open();
-        var sheetDoc = XDocument.Load(sheetStream);
+        var sheetDoc = LoadXmlSafe(sheetStream, sheetEntry.Length);
         XNamespace sheetNs = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 
         var rows = new List<string[]>();
@@ -111,6 +112,22 @@ public static class ExcelImportService
         }
 
         return Task.FromResult(MapRowsToProducts(rows));
+    }
+
+    private static XDocument LoadXmlSafe(Stream stream, long declaredLength)
+    {
+        const long maxXmlBytes = 20L * 1024 * 1024;
+        if (declaredLength > maxXmlBytes)
+            throw new InvalidOperationException("Spreadsheet XML entry exceeds maximum allowed size.");
+
+        var settings = new XmlReaderSettings
+        {
+            DtdProcessing = DtdProcessing.Prohibit,
+            XmlResolver = null,
+            MaxCharactersInDocument = 20_000_000
+        };
+        using var reader = XmlReader.Create(stream, settings);
+        return XDocument.Load(reader);
     }
 
     private static int GetColumnIndex(string cellRef)
@@ -173,13 +190,19 @@ public static class ExcelImportService
         int nameIdx = FindHeaderIndex(header, "name", "item name", "product name", "item", "title");
         int skuIdx = FindHeaderIndex(header, "sku", "code", "item code");
         int barcodeIdx = FindHeaderIndex(header, "barcode", "upc", "ean");
+        int subCategoryIdx = FindHeaderIndex(header, "subcategory", "sub category", "sub-category", "sub cat");
+        int categoryIdx = FindHeaderIndex(header, "category", "parent category", "main category");
+        if (categoryIdx == subCategoryIdx && subCategoryIdx >= 0) categoryIdx = -1;
         int sellingPriceIdx = FindHeaderIndex(header, "selling price", "price", "sellingprice", "rate", "sale price");
         int purchasePriceIdx = FindHeaderIndex(header, "purchase price", "cost", "purchaseprice", "cost price", "buy price");
         int mrpIdx = FindHeaderIndex(header, "mrp", "maximum retail price");
         int stockIdx = FindHeaderIndex(header, "opening stock", "stock", "quantity", "qty", "openingstock");
+        int lowStockIdx = FindHeaderIndex(header, "lowstockthreshold", "low stock threshold", "min stock", "low stock", "reorder level");
         int unitIdx = FindHeaderIndex(header, "unit", "uom");
         int taxIdx = FindHeaderIndex(header, "taxratepercent", "gst rate", "tax rate", "gst%", "tax%", "gst percent", "tax percent", "gst", "tax");
         int hsnIdx = FindHeaderIndex(header, "hsn", "hsn/sac", "hsn code", "sac");
+        int isServiceIdx = FindHeaderIndex(header, "isservice", "is service", "service");
+        int isTaxInclusiveIdx = FindHeaderIndex(header, "istaxinclusive", "is tax inclusive", "tax inclusive");
 
         if (nameIdx == -1)
         {
@@ -198,13 +221,20 @@ public static class ExcelImportService
 
             var sku = skuIdx >= 0 && skuIdx < r.Length ? r[skuIdx].Trim() : null;
             var barcode = barcodeIdx >= 0 && barcodeIdx < r.Length ? r[barcodeIdx].Trim() : null;
+            var category = categoryIdx >= 0 && categoryIdx < r.Length ? r[categoryIdx].Trim() : null;
+            var subCategory = subCategoryIdx >= 0 && subCategoryIdx < r.Length ? r[subCategoryIdx].Trim() : null;
             var sellingPrice = sellingPriceIdx >= 0 && sellingPriceIdx < r.Length ? ParseDecimal(r[sellingPriceIdx]) : 0m;
             var purchasePrice = purchasePriceIdx >= 0 && purchasePriceIdx < r.Length ? ParseDecimal(r[purchasePriceIdx]) : 0m;
             var mrp = mrpIdx >= 0 && mrpIdx < r.Length ? ParseDecimal(r[mrpIdx]) : sellingPrice;
             var stock = stockIdx >= 0 && stockIdx < r.Length ? ParseDecimal(r[stockIdx]) : 0m;
+            var lowStockThreshold = lowStockIdx >= 0 && lowStockIdx < r.Length && !string.IsNullOrWhiteSpace(r[lowStockIdx])
+                ? ParseDecimal(r[lowStockIdx])
+                : 5m;
             var unit = unitIdx >= 0 && unitIdx < r.Length && !string.IsNullOrWhiteSpace(r[unitIdx]) ? r[unitIdx].Trim().ToUpperInvariant() : "PCS";
             var taxRate = taxIdx >= 0 && taxIdx < r.Length ? ParseDecimal(r[taxIdx]) : 0m;
             var hsn = hsnIdx >= 0 && hsnIdx < r.Length ? r[hsnIdx].Trim() : null;
+            var isService = isServiceIdx >= 0 && isServiceIdx < r.Length && ParseBool(r[isServiceIdx], defaultValue: false);
+            var isTaxInclusive = isTaxInclusiveIdx >= 0 && isTaxInclusiveIdx < r.Length ? ParseBool(r[isTaxInclusiveIdx], defaultValue: true) : true;
 
             list.Add(new BulkImportProductItem(
                 Name: name,
@@ -214,9 +244,14 @@ public static class ExcelImportService
                 PurchasePrice: purchasePrice,
                 Mrp: mrp,
                 OpeningStock: stock,
+                LowStockThreshold: lowStockThreshold,
                 Unit: unit,
                 TaxRatePercent: taxRate,
-                HsnSacCode: string.IsNullOrWhiteSpace(hsn) ? null : hsn));
+                HsnSacCode: string.IsNullOrWhiteSpace(hsn) ? null : hsn,
+                IsService: isService,
+                IsTaxInclusive: isTaxInclusive,
+                Category: string.IsNullOrWhiteSpace(category) ? null : category,
+                SubCategory: string.IsNullOrWhiteSpace(subCategory) ? null : subCategory));
         }
 
         return list;
@@ -227,7 +262,7 @@ public static class ExcelImportService
         // 1. Exact match first
         for (int i = 0; i < headers.Length; i++)
         {
-            var h = headers[i].Replace("_", " ").Trim();
+            var h = headers[i].Replace("_", " ").Replace("-", " ").Trim();
             foreach (var t in targets)
             {
                 if (string.Equals(h, t, StringComparison.OrdinalIgnoreCase)) return i;
@@ -237,7 +272,7 @@ public static class ExcelImportService
         // 2. Substring match, avoiding spurious substring collisions on short abbreviations
         for (int i = 0; i < headers.Length; i++)
         {
-            var h = headers[i].Replace("_", " ").Trim();
+            var h = headers[i].Replace("_", " ").Replace("-", " ").Trim();
             foreach (var t in targets)
             {
                 if (t.Length <= 3)
@@ -263,5 +298,14 @@ public static class ExcelImportService
         if (string.IsNullOrWhiteSpace(val)) return 0m;
         val = val.Replace("₹", "").Replace("$", "").Replace(",", "").Trim();
         return decimal.TryParse(val, NumberStyles.Any, CultureInfo.InvariantCulture, out var d) ? d : 0m;
+    }
+
+    private static bool ParseBool(string val, bool defaultValue)
+    {
+        if (string.IsNullOrWhiteSpace(val)) return defaultValue;
+        var normalized = val.Trim().ToLowerInvariant();
+        if (normalized is "true" or "1" or "yes" or "y") return true;
+        if (normalized is "false" or "0" or "no" or "n") return false;
+        return defaultValue;
     }
 }

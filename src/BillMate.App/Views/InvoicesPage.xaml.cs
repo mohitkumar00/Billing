@@ -24,4 +24,11 @@ public partial class InvoicesPage : ContentPage
         var selected = e.CurrentSelection?.FirstOrDefault() as InvoiceSummaryDto;
         await _vm.SelectInvoiceCommand.ExecuteAsync(selected);
     }
+
+    private async void OnShareWhatsAppClicked(object? sender, EventArgs e)
+    {
+        var url = _vm.BuildWhatsAppShareUrl();
+        if (!string.IsNullOrWhiteSpace(url))
+            await Launcher.OpenAsync(url);
+    }
 }

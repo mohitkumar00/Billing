@@ -99,12 +99,28 @@ public static class WhatsAppShareHelper
         return $"https://wa.me/{cleanPhone}?text={Uri.EscapeDataString(sb.ToString())}";
     }
 
-    private static string SanitizePhoneNumber(string phone)
+    public static string SanitizePhoneNumber(string? phone)
     {
         if (string.IsNullOrWhiteSpace(phone)) return string.Empty;
         var digits = new string(phone.Where(char.IsDigit).ToArray());
         if (digits.Length == 10) return "91" + digits;
         if (digits.Length == 12 && digits.StartsWith("91")) return digits;
         return digits;
+    }
+
+    public static string BuildWhatsAppUrl(string? customerPhone, string message, bool useDesktopProtocol = false)
+    {
+        var cleanPhone = SanitizePhoneNumber(customerPhone);
+        var encoded = Uri.EscapeDataString(message);
+        if (useDesktopProtocol)
+        {
+            return string.IsNullOrEmpty(cleanPhone)
+                ? $"whatsapp://send?text={encoded}"
+                : $"whatsapp://send?phone={cleanPhone}&text={encoded}";
+        }
+
+        return string.IsNullOrEmpty(cleanPhone)
+            ? $"https://wa.me/?text={encoded}"
+            : $"https://wa.me/{cleanPhone}?text={encoded}";
     }
 }

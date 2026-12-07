@@ -33,6 +33,11 @@ internal sealed class BusinessConfiguration : IEntityTypeConfiguration<Business>
         builder.Property(x => x.FinancialYearStartMonth).HasColumnName("financial_year_start_month").HasDefaultValue((short)4).IsRequired();
         builder.Property(x => x.InvoicePrefix).HasColumnName("invoice_prefix").HasMaxLength(20).IsRequired();
         builder.Property(x => x.CurrencyCode).HasColumnName("currency_code").HasColumnType("char(3)").IsRequired();
+        builder.Property(x => x.ShopCode).HasColumnName("shop_code").HasMaxLength(30).IsRequired();
+        builder.Property(x => x.Status).HasColumnName("status").HasConversion<string>().HasMaxLength(20).HasDefaultValue(Domain.Enums.BusinessStatus.Active).IsRequired();
+        builder.Property(x => x.SubscriptionExpiresAt).HasColumnName("subscription_expires_at");
+
+        builder.HasIndex(x => x.ShopCode).IsUnique();
     }
 }
 

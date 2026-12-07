@@ -49,6 +49,10 @@ public sealed class OfflineLocalStore : IAsyncDisposable
             await using var cmd = _conn.CreateCommand();
             cmd.CommandText = """
                 PRAGMA journal_mode=WAL;
+                CREATE TABLE IF NOT EXISTS store_metadata (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS cached_products (
                     id TEXT PRIMARY KEY,
                     sku TEXT NOT NULL,
@@ -245,6 +249,40 @@ public sealed class OfflineLocalStore : IAsyncDisposable
             cmd.Parameters.AddWithValue("$id", queueId.ToString());
             cmd.Parameters.AddWithValue("$err", error);
             await cmd.ExecuteNonQueryAsync(ct);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public async Task EnsureTenantScopeAsync(Guid businessId, CancellationToken ct = default)
+    {
+        await InitializeAsync(ct);
+
+        await _gate.WaitAsync(ct);
+        try
+        {
+            await using var checkCmd = _conn.CreateCommand();
+            checkCmd.CommandText = "SELECT value FROM store_metadata WHERE key = 'active_business_id';";
+            var existing = (await checkCmd.ExecuteScalarAsync(ct))?.ToString();
+            var target = businessId.ToString();
+
+            if (!string.Equals(existing, target, StringComparison.OrdinalIgnoreCase))
+            {
+                await using var tx = (SqliteTransaction)await _conn.BeginTransactionAsync(ct);
+                await using var clearCmd = _conn.CreateCommand();
+                clearCmd.Transaction = tx;
+                clearCmd.CommandText = """
+                    DELETE FROM cached_products;
+                    DELETE FROM pending_sync_queue;
+                    INSERT INTO store_metadata (key, value) VALUES ('active_business_id', $bid)
+                    ON CONFLICT(key) DO UPDATE SET value = excluded.value;
+                    """;
+                clearCmd.Parameters.AddWithValue("$bid", target);
+                await clearCmd.ExecuteNonQueryAsync(ct);
+                await tx.CommitAsync(ct);
+            }
         }
         finally
         {

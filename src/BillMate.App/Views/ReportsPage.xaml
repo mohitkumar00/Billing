@@ -51,6 +51,12 @@
                         <Button Text="💸 Store Expenses" CornerRadius="8" Padding="16,0" HeightRequest="40"
                                 FontAttributes="Bold" FontSize="13"
                                 BackgroundColor="#1E293B" TextColor="#E2E8F0" Clicked="OnExpensesTabClicked" />
+                        <Button Text="📊 Category Sales" CornerRadius="8" Padding="16,0" HeightRequest="40"
+                                FontAttributes="Bold" FontSize="13"
+                                BackgroundColor="#1E293B" TextColor="#E2E8F0" Clicked="OnCategorySalesTabClicked" />
+                        <Button Text="📦 Dead Stock" CornerRadius="8" Padding="16,0" HeightRequest="40"
+                                FontAttributes="Bold" FontSize="13"
+                                BackgroundColor="#1E293B" TextColor="#E2E8F0" Clicked="OnDeadStockTabClicked" />
                     </HorizontalStackLayout>
                 </Border>
 
@@ -207,6 +213,50 @@
                             </CollectionView>
                         </VerticalStackLayout>
                     </Border>
+                </VerticalStackLayout>
+
+                <!-- TAB 4: Category & Sub-Category Sales Analytics -->
+                <VerticalStackLayout IsVisible="{Binding IsCategorySalesActive}" Spacing="12">
+                    <Label Text="Top Selling Categories &amp; Sub-Categories (Last 30 Days)" FontSize="16" FontAttributes="Bold" TextColor="#FFFFFF" />
+                    <CollectionView ItemsSource="{Binding CategorySales}">
+                        <CollectionView.ItemTemplate>
+                            <DataTemplate>
+                                <Border Style="{StaticResource BentoCardBorder}" Margin="0,0,0,8" Padding="14">
+                                    <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="14">
+                                        <VerticalStackLayout Grid.Column="0">
+                                            <Label Text="{Binding CategoryName}" FontSize="14" FontAttributes="Bold" TextColor="#FFFFFF" />
+                                            <Label Text="{Binding ParentCategoryName, StringFormat='Parent: {0}'}" FontSize="11" TextColor="#94A3B8" />
+                                        </VerticalStackLayout>
+                                        <Label Grid.Column="1" Text="{Binding UnitsSold, StringFormat='{0:0.#} units'}" TextColor="#38BDF8" VerticalOptions="Center" />
+                                        <Label Grid.Column="2" Text="{Binding GrossSales, StringFormat='₹{0:N2}'}" FontAttributes="Bold" TextColor="#FFFFFF" VerticalOptions="Center" />
+                                        <Label Grid.Column="3" Text="{Binding MarginPercent, StringFormat='{0:0.#}% margin'}" TextColor="#4ADE80" VerticalOptions="Center" />
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </CollectionView.ItemTemplate>
+                    </CollectionView>
+                </VerticalStackLayout>
+
+                <!-- TAB 5: Dead Stock & Slow-Moving Report -->
+                <VerticalStackLayout IsVisible="{Binding IsDeadStockActive}" Spacing="12">
+                    <Label Text="Dead Stock (No Sales in 60+ Days)" FontSize="16" FontAttributes="Bold" TextColor="#FFFFFF" />
+                    <CollectionView ItemsSource="{Binding DeadStockItems}">
+                        <CollectionView.ItemTemplate>
+                            <DataTemplate>
+                                <Border Style="{StaticResource BentoCardBorder}" Margin="0,0,0,8" Padding="14">
+                                    <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="14">
+                                        <VerticalStackLayout Grid.Column="0">
+                                            <Label Text="{Binding Name}" FontSize="14" FontAttributes="Bold" TextColor="#FFFFFF" />
+                                            <Label Text="{Binding CategoryName, StringFormat='Category: {0}'}" FontSize="11" TextColor="#94A3B8" />
+                                        </VerticalStackLayout>
+                                        <Label Grid.Column="1" Text="{Binding CurrentStock, StringFormat='Stock: {0:0.#}'}" TextColor="#FBBF24" VerticalOptions="Center" />
+                                        <Label Grid.Column="2" Text="{Binding StockValue, StringFormat='Tied: ₹{0:N2}'}" FontAttributes="Bold" TextColor="#F87171" VerticalOptions="Center" />
+                                        <Label Grid.Column="3" Text="{Binding DaysSinceLastSale, StringFormat='{0}d idle'}" TextColor="#A1A1AA" VerticalOptions="Center" />
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </CollectionView.ItemTemplate>
+                    </CollectionView>
                 </VerticalStackLayout>
 
                 <!-- Toast Banner -->

@@ -33,6 +33,8 @@
                                 Clicked="OnImportExcelClicked" ToolTipProperties.Text="Bulk import products from .xlsx or .csv" />
                         <Button Text="↻ Refresh" BackgroundColor="#27272A" TextColor="#FAFAFA" CornerRadius="8"
                                 Command="{Binding LoadInventoryCommand}" />
+                        <Button Text="+ Category" BackgroundColor="#27272A" TextColor="#38BDF8" CornerRadius="8"
+                                Clicked="OnOpenCategoryDialogClicked" />
                         <Button Text="+ Add Product" Style="{StaticResource PrimaryActionButton}"
                                 Command="{Binding OpenNewProductDialogCommand}" />
                     </HorizontalStackLayout>
@@ -40,21 +42,28 @@
 
                 <!-- Search & Filters -->
                 <Border Style="{StaticResource BentoCardBorder}" Padding="12">
-                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-                        <Entry Placeholder="Search by product name, SKU, or scan barcode..."
-                               Text="{Binding SearchQuery}" MinimumHeightRequest="44" />
-                        <HorizontalStackLayout Grid.Column="1" Spacing="8" VerticalOptions="Center">
-                            <Button Text="All Items" CornerRadius="8" Padding="14,0" HeightRequest="38"
-                                    BackgroundColor="#27272A" TextColor="#FAFAFA"
-                                    Clicked="OnFilterAllClicked" />
-                            <Button Text="⚠️ Low Stock" CornerRadius="8" Padding="14,0" HeightRequest="38"
-                                    BackgroundColor="#3F3F46" TextColor="#FBBF24"
-                                    Clicked="OnFilterLowStockClicked" />
-                            <Button Text="❌ Out of Stock" CornerRadius="8" Padding="14,0" HeightRequest="38"
-                                    BackgroundColor="#3F3F46" TextColor="#F87171"
-                                    Clicked="OnFilterOutOfStockClicked" />
-                        </HorizontalStackLayout>
-                    </Grid>
+                    <VerticalStackLayout Spacing="8">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                            <Entry Placeholder="Search by product name, SKU, or scan barcode..."
+                                   Text="{Binding SearchQuery}" MinimumHeightRequest="44" />
+                            <HorizontalStackLayout Grid.Column="1" Spacing="8" VerticalOptions="Center">
+                                <Button Text="All Items" CornerRadius="8" Padding="14,0" HeightRequest="38"
+                                        BackgroundColor="#27272A" TextColor="#FAFAFA"
+                                        Clicked="OnFilterAllClicked" />
+                                <Button Text="⚠️ Low Stock" CornerRadius="8" Padding="14,0" HeightRequest="38"
+                                        BackgroundColor="#3F3F46" TextColor="#FBBF24"
+                                        Clicked="OnFilterLowStockClicked" />
+                                <Button Text="❌ Out of Stock" CornerRadius="8" Padding="14,0" HeightRequest="38"
+                                        BackgroundColor="#3F3F46" TextColor="#F87171"
+                                        Clicked="OnFilterOutOfStockClicked" />
+                            </HorizontalStackLayout>
+                        </Grid>
+                        <Grid ColumnDefinitions="*,*,Auto" ColumnSpacing="8">
+                            <Picker Grid.Column="0" Title="Filter by Category" ItemsSource="{Binding Categories}" ItemDisplayBinding="{Binding Name}" SelectedItem="{Binding SelectedParentCategory}" />
+                            <Picker Grid.Column="1" Title="Filter by Sub-Category" ItemsSource="{Binding SubCategories}" ItemDisplayBinding="{Binding Name}" SelectedItem="{Binding SelectedSubCategory}" />
+                            <Button Grid.Column="2" Text="Clear" BackgroundColor="#27272A" TextColor="#A1A1AA" Padding="10,0" HeightRequest="36" Clicked="OnClearCategoryFilterClicked" />
+                        </Grid>
+                    </VerticalStackLayout>
                 </Border>
 
                 <!-- Toast Banner -->
@@ -220,17 +229,10 @@
 
                         <VerticalStackLayout Grid.Row="4" Grid.ColumnSpan="2" Spacing="4">
                             <Label Text="GST Tax Slab (Select Tax Rate)" FontSize="12" FontAttributes="Bold" TextColor="#E2E8F0" />
-                            <Picker SelectedIndex="{Binding SelectedTaxSlabIndex}" Title="Select GST Tax Slab">
-                                <Picker.ItemsSource>
-                                    <x:Array Type="{x:Type x:String}">
-                                        <x:String>GST 0% (Exempt)</x:String>
-                                        <x:String>GST 5% (Essentials / Apparels)</x:String>
-                                        <x:String>GST 12% (Packaged Foods / Hardware)</x:String>
-                                        <x:String>GST 18% (Standard / Electronics / Services)</x:String>
-                                        <x:String>GST 28% (Aerated Drinks / Luxury)</x:String>
-                                    </x:Array>
-                                </Picker.ItemsSource>
-                            </Picker>
+                            <Picker Title="Select GST Tax Slab"
+                                    ItemsSource="{Binding TaxSlabs}"
+                                    ItemDisplayBinding="{Binding Name}"
+                                    SelectedItem="{Binding SelectedTaxSlab}" />
                         </VerticalStackLayout>
 
                         <!-- Product Image Selection -->
@@ -252,11 +254,32 @@
                         </VerticalStackLayout>
                     </Grid>
 
+                    <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
+                        <Picker Grid.Column="0" Title="Category (optional)" ItemsSource="{Binding Categories}" ItemDisplayBinding="{Binding Name}" SelectedItem="{Binding NewProductParentCategory}" />
+                        <Picker Grid.Column="1" Title="Sub-Category (optional)" ItemsSource="{Binding NewProductSubCategories}" ItemDisplayBinding="{Binding Name}" SelectedItem="{Binding NewProductSubCategory}" />
+                    </Grid>
+
                     <Grid ColumnDefinitions="*,*" ColumnSpacing="12" Margin="0,8,0,0">
                         <Button Grid.Column="0" Text="Cancel" BackgroundColor="#27272A" TextColor="#FAFAFA"
                                 Command="{Binding CloseNewProductDialogCommand}" />
                         <Button Grid.Column="1" Text="Create Product" Style="{StaticResource PrimaryActionButton}"
                                 Command="{Binding SubmitNewProductCommand}" />
+                    </Grid>
+                </VerticalStackLayout>
+            </Border>
+        </Grid>
+
+        <!-- Create Category / Sub-Category Modal -->
+        <Grid Grid.RowSpan="2" IsVisible="{Binding IsCategoryDialogOpen}" BackgroundColor="#B0000000">
+            <Border WidthRequest="400" VerticalOptions="Center" HorizontalOptions="Center"
+                    Style="{StaticResource BentoCardBorder}" BackgroundColor="#18181B" Padding="24">
+                <VerticalStackLayout Spacing="12">
+                    <Label Text="Create Category / Sub-Category" FontSize="16" FontAttributes="Bold" TextColor="#FFFFFF" />
+                    <Entry Text="{Binding NewCategoryName}" Placeholder="Name (e.g. Honda, Activa 6G)" HeightRequest="44" />
+                    <Picker Title="Parent Category (leave empty for Top-Level)" ItemsSource="{Binding Categories}" ItemDisplayBinding="{Binding Name}" SelectedItem="{Binding NewCategoryParent}" />
+                    <Grid ColumnDefinitions="*,*" ColumnSpacing="12" Margin="0,8,0,0">
+                        <Button Grid.Column="0" Text="Cancel" BackgroundColor="#27272A" TextColor="#FAFAFA" Clicked="OnCloseCategoryDialogClicked" />
+                        <Button Grid.Column="1" Text="Save" Style="{StaticResource PrimaryActionButton}" Command="{Binding CreateCategoryCommand}" />
                     </Grid>
                 </VerticalStackLayout>
             </Border>

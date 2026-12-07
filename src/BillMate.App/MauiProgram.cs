@@ -18,15 +18,17 @@ public static class MauiProgram
 
         builder.Services.AddBillMateClientCore(sqlitePath, whiteLabel);
         builder.Services.AddSingleton<INavigationService, MauiNavigationService>();
+        builder.Services.AddSingleton<IPdfViewerService, MauiPdfViewerService>();
 
+        builder.Services.AddTransient<ShopLoginPage>();
         builder.Services.AddTransient<PinLoginPage>();
         builder.Services.AddTransient<DashboardPage>();
         builder.Services.AddTransient<PosPage>();
         builder.Services.AddTransient<InvoicesPage>();
         builder.Services.AddTransient<KhataPage>();
         builder.Services.AddTransient<InventoryPage>();
+        builder.Services.AddTransient<PurchasesPage>();
         builder.Services.AddTransient<ReportsPage>();
-        builder.Services.AddTransient<RestoreWizardPage>();
 
         return builder.Build();
     }

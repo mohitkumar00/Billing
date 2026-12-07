@@ -1,0 +1,70 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-billmatedb}
+      POSTGRES_USER: ${POSTGRES_USER:-billmate}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - billmate_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-billmate} -d ${POSTGRES_DB:-billmatedb}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build:
+      context: .
+      dockerfile: src/BillMate.Api/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      Urls: http://+:8080
+      ConnectionStrings__DefaultConnection: Host=postgres;Port=5432;Database=${POSTGRES_DB:-billmatedb};Username=${POSTGRES_USER:-billmate};Password=${POSTGRES_PASSWORD}
+      Jwt__Issuer: ${JWT_ISSUER:-BillMate.Cloud}
+      Jwt__Audience: ${JWT_AUDIENCE:-BillMate.Clients}
+      Jwt__SigningKey: ${JWT_SIGNING_KEY:?Set a 32+ char JWT_SIGNING_KEY in .env}
+      SuperAdmin__Email: ${SUPERADMIN_EMAIL:-superadmin@billmate.local}
+      SuperAdmin__Password: ${SUPERADMIN_PASSWORD:?Set SUPERADMIN_PASSWORD in .env}
+      Ocr__GeminiApiKey: ${OCR_GEMINI_API_KEY:-}
+      Ocr__GeminiModel: ${OCR_GEMINI_MODEL:-gemini-2.5-flash}
+      Database__AutoMigrateOnStartup: "true"
+      Database__SeedDefaultsOnStartup: "false"
+    volumes:
+      - billmate_backups:/app/Backups
+
+  adminweb:
+    build:
+      context: .
+      dockerfile: src/BillMate.AdminWeb/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      - api
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ApiBaseUrl: http://api:8080
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - api
+      - adminweb
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  billmate_pgdata:
+  billmate_backups:
+  caddy_data:
+  caddy_config:

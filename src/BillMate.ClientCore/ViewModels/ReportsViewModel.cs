@@ -13,12 +13,14 @@ public sealed partial class ReportsViewModel : StatefulViewModelBase
     private readonly IBillMateApi _api;
 
     [ObservableProperty]
-    private int _selectedReportTabIndex = 0; // 0 = Day Book, 1 = GSTR-1, 2 = GSTR-3B, 3 = Expenses
+    private int _selectedReportTabIndex = 0; // 0 = Day Book, 1 = GSTR-1, 2 = GSTR-3B, 3 = Expenses, 4 = Category Sales, 5 = Dead Stock
 
     public bool IsDayBookActive => SelectedReportTabIndex == 0;
     public bool IsGstr1Active => SelectedReportTabIndex == 1;
     public bool IsGstr3bActive => SelectedReportTabIndex == 2;
     public bool IsExpensesActive => SelectedReportTabIndex == 3;
+    public bool IsCategorySalesActive => SelectedReportTabIndex == 4;
+    public bool IsDeadStockActive => SelectedReportTabIndex == 5;
 
     partial void OnSelectedReportTabIndexChanged(int value)
     {
@@ -26,7 +28,15 @@ public sealed partial class ReportsViewModel : StatefulViewModelBase
         OnPropertyChanged(nameof(IsGstr1Active));
         OnPropertyChanged(nameof(IsGstr3bActive));
         OnPropertyChanged(nameof(IsExpensesActive));
+        OnPropertyChanged(nameof(IsCategorySalesActive));
+        OnPropertyChanged(nameof(IsDeadStockActive));
     }
+
+    public ObservableCollection<CategorySalesDto> CategorySales { get; } = [];
+    public ObservableCollection<DeadStockItemDto> DeadStockItems { get; } = [];
+
+    [ObservableProperty]
+    private int _deadStockDays = 60;
 
     [ObservableProperty]
     private BillMate.ClientCore.Api.DayBookReportDto? _dayBook;
@@ -117,6 +127,24 @@ public sealed partial class ReportsViewModel : StatefulViewModelBase
                 var exps = await _api.GetExpensesAsync(startOfDay, endOfDay, null, ct);
                 Expenses.Clear();
                 foreach (var e in exps) Expenses.Add(e);
+            }
+            catch { }
+
+            // 6. Category Sales Analytics (last 30 days)
+            try
+            {
+                var catSales = await _api.GetCategorySalesAsync(startOfDay.AddDays(-30), endOfDay, null, ct);
+                CategorySales.Clear();
+                foreach (var cs in catSales) CategorySales.Add(cs);
+            }
+            catch { }
+
+            // 7. Dead Stock Report
+            try
+            {
+                var dead = await _api.GetDeadStockAsync(DeadStockDays, ct);
+                DeadStockItems.Clear();
+                foreach (var ds in dead) DeadStockItems.Add(ds);
             }
             catch { }
         });

@@ -100,3 +100,8 @@ public interface IBackupOrchestrator
     Task RestoreFromDriveAsync(Guid businessId, string remoteFileId, CancellationToken ct = default);
     Task RestoreLocalBackupAsync(Guid businessId, string backupFilePath, CancellationToken ct = default);
 }
+
+public interface IBackupScheduleManager
+{
+    void ApplySchedule(bool enabled, TimeOnly time);
+}

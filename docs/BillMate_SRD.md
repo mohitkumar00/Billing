@@ -121,11 +121,11 @@ BillMate.sln
 flowchart TD
     subgraph ClientPC["Client's Windows PC / Local Server (Always On)"]
         WinApp["BillMate Windows App\n(.NET MAUI WinUI)"]
-        API["BillMate.Api\n(ASP.NET Core 9 Windows Service\nPort 5050 HTTPS)"]
+        API["BillMate.Api\n(ASP.NET Core 9 Windows Service\nPort 5051 HTTPS)"]
         Hangfire["Hangfire Worker\n(In-Process Background Jobs)"]
         PG[("PostgreSQL 16\nPort 5432")]
         FS["Local Storage\n(PDFs, Logos, Temp Dumps)"]
-        WinApp -->|"HTTPS + SignalR\n(localhost:5050)"| API
+        WinApp -->|"HTTPS + SignalR\n(localhost:5051)"| API
         API --> PG
         API --> Hangfire
         Hangfire --> PG
@@ -824,8 +824,8 @@ CREATE INDEX idx_sync_queue_pending ON sync_queue (business_id, status, client_c
 ## 4. API Design
 
 ### 4.1 Base URL & Versioning
-- **Local LAN Endpoint:** `https://[windows-server-ip]:5050/api/v1/`
-- **Desktop Localhost:** `https://localhost:5050/api/v1/`
+- **Local LAN Endpoint:** `https://[windows-server-ip]:5051/api/v1/`
+- **Desktop Localhost:** `https://localhost:5051/api/v1/`
 - Versioning via URL path (`/api/v1/`) to guarantee backward compatibility when Android clients update asynchronously.
 
 ### 4.2 Authentication Endpoints

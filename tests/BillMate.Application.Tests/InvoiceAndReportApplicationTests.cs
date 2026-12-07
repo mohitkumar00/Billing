@@ -3,6 +3,7 @@ using BillMate.Application.Common.Exceptions;
 using BillMate.Application.Common.Interfaces;
 using BillMate.Application.Features.Auth;
 using BillMate.Application.Features.Invoices;
+using BillMate.Application.Features.Parties;
 using BillMate.Application.Features.Products;
 using BillMate.Application.Features.Reports;
 using BillMate.Domain.Entities;
@@ -42,6 +43,7 @@ public sealed class InvoiceAndReportApplicationTests : IAsyncLifetime
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddSingleton<ICurrentUserService>(_currentUser);
+        services.AddSingleton<ITenantContext>(_currentUser);
         services.AddSingleton<IPasswordHasher, BcryptPasswordHasher>();
         services.AddSingleton(_broadcaster);
         services.AddSingleton(tokenService);
@@ -56,14 +58,17 @@ public sealed class InvoiceAndReportApplicationTests : IAsyncLifetime
         using var scope = _provider.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         await db.Database.EnsureCreatedAsync();
-        await DatabaseSeeder.SeedDefaultsAsync(db, scope.ServiceProvider.GetRequiredService<IPasswordHasher>());
+        using (_currentUser.BeginBypass())
+        {
+            await DatabaseSeeder.SeedDefaultsAsync(db, scope.ServiceProvider.GetRequiredService<IPasswordHasher>());
 
-        var business = await db.Businesses.FirstAsync();
-        var admin = await db.Users.Include(u => u.Role!).ThenInclude(r => r.Permissions).FirstAsync();
+            var business = await db.Businesses.FirstAsync();
+            var admin = await db.Users.Include(u => u.Role!).ThenInclude(r => r.Permissions).FirstAsync();
 
-        _currentUser.BusinessId = business.Id;
-        _currentUser.UserId = admin.Id;
-        _currentUser.Permissions = admin.Role!.Permissions.Select(p => p.PermissionKey).ToArray();
+            _currentUser.BusinessId = business.Id;
+            _currentUser.UserId = admin.Id;
+            _currentUser.Permissions = admin.Role!.Permissions.Select(p => p.PermissionKey).ToArray();
+        }
     }
 
     public async Task DisposeAsync()
@@ -265,12 +270,195 @@ public sealed class InvoiceAndReportApplicationTests : IAsyncLifetime
         await Assert.ThrowsAsync<UnauthorizedAppException>(() => sender.Send(new RefreshTokenCommand(pinLogin.RefreshToken)));
     }
 
-    private sealed class TestCurrentUserService : ICurrentUserService
+    [Fact]
+    public async Task GetTaxSlabsQuery_ReturnsBusinessTaxSlabsOrderedByRate()
     {
+        using var scope = _provider.CreateScope();
+        var sender = scope.ServiceProvider.GetRequiredService<ISender>();
+
+        var slabs = await sender.Send(new GetTaxSlabsQuery());
+
+        Assert.Equal([0m, 5m, 12m, 18m, 28m], slabs.Select(s => s.TotalRate).ToArray());
+        Assert.Contains(slabs, s => s.TotalRate == 18m && s.IsDefault);
+    }
+
+    [Fact]
+    public async Task BulkImportProductsCommand_CreatesAndAssignsCategoriesAndSubCategories()
+    {
+        using var scope = _provider.CreateScope();
+        var sender = scope.ServiceProvider.GetRequiredService<ISender>();
+
+        var result = await sender.Send(new BulkImportProductsCommand([
+            new BulkImportProductItem(
+                Name: "Basmati Rice 5kg",
+                Sku: "RICE-5KG",
+                SellingPrice: 450m,
+                PurchasePrice: 380m,
+                Mrp: 500m,
+                OpeningStock: 25m,
+                LowStockThreshold: 8m,
+                Unit: "PCS",
+                TaxRatePercent: 5m,
+                HsnSacCode: "100630",
+                Category: "Groceries",
+                SubCategory: "Staples & Grains"),
+            new BulkImportProductItem(
+                Name: "Toor Dal 1kg",
+                Sku: "DAL-1KG",
+                SellingPrice: 160m,
+                Category: "Groceries",
+                SubCategory: "Staples & Grains")
+        ]));
+
+        Assert.Equal(2, result.ImportedCount);
+        Assert.Equal(0, result.UpdatedCount);
+        Assert.Empty(result.Errors);
+
+        var products = await sender.Send(new SearchProductsQuery("Basmati Rice"));
+        var rice = Assert.Single(products);
+        Assert.Equal("Staples & Grains", rice.CategoryName);
+        Assert.Equal("Groceries", rice.ParentCategoryName);
+        Assert.Equal(8m, rice.LowStockThreshold);
+
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var groceryCategories = await db.Categories.Where(c => c.Name == "Groceries").ToListAsync();
+        Assert.Single(groceryCategories);
+    }
+
+    [Fact]
+    public async Task UpdateAndCancelPurchaseOrder_WorkAndReverseStockOnReceivedCancel()
+    {
+        using var scope = _provider.CreateScope();
+        var sender = scope.ServiceProvider.GetRequiredService<ISender>();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+
+        var slabId = (await db.TaxSlabs.FirstAsync()).Id;
+        var supplier = await sender.Send(new CreateSupplierCommand("Apex Distributors", "9876500001"));
+        var product = await sender.Send(new CreateProductCommand(slabId, "PO-ITEM-1", "Spark Plug", 150m, PurchasePrice: 100m, OpeningStock: 5m));
+
+        var poId = await sender.Send(new CreatePurchaseOrderCommand(
+            supplier.Id,
+            [new PoLineInput(product.Id, 10m, 100m, 180m)],
+            "Initial PO"));
+
+        var updatedPo = await sender.Send(new UpdatePurchaseOrderCommand(
+            poId,
+            supplier.Id,
+            [new PoLineInput(product.Id, 4m, 95m, 68.40m)],
+            "Updated qty"));
+
+        Assert.Equal(4m, Assert.Single(updatedPo.Items).OrderedQty);
+        Assert.Equal(448.40m, updatedPo.GrandTotal);
+
+        await sender.Send(new ReceivePurchaseOrderCommand(poId, "INV-S-1", PaymentMode.Cash, 0m));
+        var prodAfterReceive = await db.Products.AsNoTracking().FirstAsync(p => p.Id == product.Id);
+        Assert.Equal(9m, prodAfterReceive.CurrentStock);
+
+        await sender.Send(new CancelPurchaseOrderCommand(poId, "Wrong vendor bill"));
+        var prodAfterCancel = await db.Products.AsNoTracking().FirstAsync(p => p.Id == product.Id);
+        Assert.Equal(5m, prodAfterCancel.CurrentStock);
+
+        var cancelledPo = await db.PurchaseOrders.AsNoTracking().FirstAsync(p => p.Id == poId);
+        Assert.Equal(PurchaseOrderStatus.Cancelled, cancelledPo.Status);
+    }
+
+    [Fact]
+    public async Task UpdateInvoice_AndCancelHeldInvoice_WorkCorrectly()
+    {
+        using var scope = _provider.CreateScope();
+        var sender = scope.ServiceProvider.GetRequiredService<ISender>();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+
+        var slabId = (await db.TaxSlabs.FirstAsync()).Id;
+        var createdProd = await sender.Send(new CreateProductCommand(slabId, "INV-EDIT-1", "Brake Pad", 200m, PurchasePrice: 120m, OpeningStock: 20m));
+        var productId = createdProd.Id;
+        var initialStock = createdProd.CurrentStock;
+
+        var inv = await sender.Send(new CreateInvoiceCommand(
+            Guid.NewGuid(),
+            [new CreateInvoiceLineInput(productId, 3m)]));
+
+        var updated = await sender.Send(new UpdateInvoiceCommand(
+            inv.Id,
+            [new CreateInvoiceLineInput(productId, 1m)],
+            Notes: "Corrected qty"));
+
+        Assert.Single(updated.Items);
+        Assert.Equal(1m, updated.Items[0].Quantity);
+
+        var prodAfterEdit = await db.Products.AsNoTracking().FirstAsync(p => p.Id == productId);
+        Assert.Equal(initialStock - 1m, prodAfterEdit.CurrentStock);
+
+        // Held invoice can also be cancelled directly
+        var held = await sender.Send(new CreateInvoiceCommand(
+            Guid.NewGuid(),
+            [new CreateInvoiceLineInput(productId, 2m)],
+            IsHold: true));
+
+        var cn = await sender.Send(new CancelInvoiceCommand(held.Id, "Customer changed mind"));
+        Assert.Equal("DISCARDED", cn.CreditNoteNumber);
+
+        var heldEntity = await db.Invoices.AsNoTracking().FirstAsync(i => i.Id == held.Id);
+        Assert.Equal(InvoiceStatus.Cancelled, heldEntity.Status);
+    }
+
+    [Fact]
+    public async Task SecurityRegressions_RefreshReuse_NegativePoCost_AndPaidInvoiceUnderflow_AreBlocked()
+    {
+        using var scope = _provider.CreateScope();
+        var sender = scope.ServiceProvider.GetRequiredService<ISender>();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+
+        // 1. Refresh token reuse revokes active session tokens
+        var login = await sender.Send(new LoginCommand("admin@billmate.local", "ChangeMe@123"));
+        var rotated = await sender.Send(new RefreshTokenCommand(login.RefreshToken));
+
+        // Replaying old refresh token must fail AND revoke the rotated token
+        await Assert.ThrowsAsync<UnauthorizedAppException>(() => sender.Send(new RefreshTokenCommand(login.RefreshToken)));
+        await Assert.ThrowsAsync<UnauthorizedAppException>(() => sender.Send(new RefreshTokenCommand(rotated.RefreshToken)));
+
+        // 2. Negative UnitCost on PO is rejected
+        var slabId = (await db.TaxSlabs.FirstAsync()).Id;
+        var supplier = await sender.Send(new CreateSupplierCommand("Sec Supplier", "9876500002"));
+        var prod = await sender.Send(new CreateProductCommand(slabId, "SEC-1", "Sec Item", 100m, PurchasePrice: 50m, OpeningStock: 10m));
+        await Assert.ThrowsAsync<DomainException>(() =>
+            sender.Send(new CreatePurchaseOrderCommand(supplier.Id, [new PoLineInput(prod.Id, 1m, -10m, 0m)])));
+
+        // 3. Updating a paid invoice below AmountPaid is rejected
+        var paidInv = await sender.Send(new CreateInvoiceCommand(
+            Guid.NewGuid(),
+            [new CreateInvoiceLineInput(prod.Id, 2m)],
+            [new InvoicePaymentInput(PaymentMode.Cash, 200m)]));
+        await Assert.ThrowsAsync<DomainException>(() =>
+            sender.Send(new UpdateInvoiceCommand(paidInv.Id, [new CreateInvoiceLineInput(prod.Id, 1m)])));
+    }
+
+    private sealed class TestCurrentUserService : ICurrentUserService, ITenantContext
+    {
+        private int _bypassDepth;
         public Guid? UserId { get; set; }
         public Guid? BusinessId { get; set; }
         public Guid? DeviceId => null;
         public string? IpAddress => "127.0.0.1";
         public IReadOnlyCollection<string> Permissions { get; set; } = [];
+        public bool IsSuperAdmin => false;
+        public bool BypassTenantFilter => _bypassDepth > 0;
+
+        public IDisposable BeginBypass()
+        {
+            _bypassDepth++;
+            return new BypassScope(this);
+        }
+
+        private sealed class BypassScope(TestCurrentUserService owner) : IDisposable
+        {
+            private bool _disposed;
+            public void Dispose()
+            {
+                if (_disposed) return;
+                _disposed = true;
+                if (owner._bypassDepth > 0) owner._bypassDepth--;
+            }
+        }
     }
 }

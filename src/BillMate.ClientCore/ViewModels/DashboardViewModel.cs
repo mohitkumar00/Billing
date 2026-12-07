@@ -24,8 +24,7 @@ public sealed partial class DashboardViewModel : StatefulViewModelBase
         new("New POS Bill", "Actions", "F2", "pos"),
         new("View Invoices", "Navigation", "F3", "invoices"),
         new("Low Stock Alerts", "Inventory", "F4", "inventory"),
-        new("GSTR-1 & GSTR-3B Reports", "Compliance", "F5", "reports"),
-        new("Google Drive Restore Wizard", "Backup", "F8", "restore")
+        new("GSTR-1 & GSTR-3B Reports", "Compliance", "F5", "reports")
     ];
 
     public ObservableCollection<InvoiceSummaryDto> RecentInvoices { get; } = [];
@@ -126,15 +125,6 @@ public sealed partial class DashboardViewModel : StatefulViewModelBase
         if (_navigation != null)
         {
             await _navigation.NavigateToAsync("//pinlogin");
-        }
-    }
-
-    [RelayCommand]
-    public async Task NavigateToRestoreAsync()
-    {
-        if (_navigation != null)
-        {
-            await _navigation.NavigateToAsync("//restore");
         }
     }
 

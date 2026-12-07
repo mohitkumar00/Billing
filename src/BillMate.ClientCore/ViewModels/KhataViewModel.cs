@@ -69,6 +69,36 @@ public sealed partial class KhataViewModel : ObservableObject
     [ObservableProperty]
     private string _settlementNotes = string.Empty;
 
+    [ObservableProperty]
+    private bool _isVendorTabActive;
+
+    public ObservableCollection<SupplierDto> Suppliers { get; } = [];
+    public ObservableCollection<SupplierDto> FilteredSuppliers { get; } = [];
+
+    [ObservableProperty]
+    private decimal _totalVendorPayable;
+
+    [ObservableProperty]
+    private int _suppliersWithDueCount;
+
+    [ObservableProperty]
+    private SupplierDto? _selectedSupplier;
+
+    [ObservableProperty]
+    private bool _isVendorPaymentModalOpen;
+
+    [ObservableProperty]
+    private decimal _vendorPaymentAmount;
+
+    [ObservableProperty]
+    private PaymentMode _vendorPaymentMode = PaymentMode.Cash;
+
+    [ObservableProperty]
+    private string _vendorPaymentReference = string.Empty;
+
+    [ObservableProperty]
+    private string _vendorPaymentNotes = string.Empty;
+
     public KhataViewModel(IBillMateApi api, WhiteLabelConfig config)
     {
         _api = api;
@@ -99,6 +129,14 @@ public sealed partial class KhataViewModel : ObservableObject
             }
 
             ApplyFilter();
+            try
+            {
+                var supplierList = await _api.GetSuppliersAsync();
+                Suppliers.Clear();
+                foreach (var s in supplierList) Suppliers.Add(s);
+                ApplySupplierFilter();
+            }
+            catch { }
             StatusMessage = null;
         }
         catch (Exception ex)
@@ -111,7 +149,74 @@ public sealed partial class KhataViewModel : ObservableObject
         }
     }
 
-    partial void OnSearchQueryChanged(string value) => ApplyFilter();
+    partial void OnSearchQueryChanged(string value)
+    {
+        ApplyFilter();
+        ApplySupplierFilter();
+    }
+
+    private void ApplySupplierFilter()
+    {
+        var term = SearchQuery.Trim().ToLowerInvariant();
+        FilteredSuppliers.Clear();
+        var items = string.IsNullOrWhiteSpace(term)
+            ? Suppliers
+            : Suppliers.Where(s => s.Name.ToLowerInvariant().Contains(term) || s.Phone.Contains(term));
+        foreach (var s in items) FilteredSuppliers.Add(s);
+        TotalVendorPayable = Suppliers.Sum(s => s.OutstandingPayable);
+        SuppliersWithDueCount = Suppliers.Count(s => s.OutstandingPayable > 0m);
+    }
+
+    [RelayCommand]
+    public void SwitchToCustomers() => IsVendorTabActive = false;
+
+    [RelayCommand]
+    public void SwitchToVendors() => IsVendorTabActive = true;
+
+    [RelayCommand]
+    public void OpenVendorPaymentModal(SupplierDto supplier)
+    {
+        SelectedSupplier = supplier;
+        VendorPaymentAmount = supplier.OutstandingPayable;
+        VendorPaymentMode = PaymentMode.Upi;
+        VendorPaymentReference = string.Empty;
+        VendorPaymentNotes = "Vendor bill settlement";
+        IsVendorPaymentModalOpen = true;
+    }
+
+    [RelayCommand]
+    public void CloseVendorPaymentModal()
+    {
+        IsVendorPaymentModalOpen = false;
+        SelectedSupplier = null;
+    }
+
+    [RelayCommand]
+    public async Task SubmitVendorPaymentAsync()
+    {
+        if (SelectedSupplier is null || VendorPaymentAmount <= 0m) return;
+        IsLoading = true;
+        try
+        {
+            var updated = await _api.RecordSupplierPaymentAsync(
+                SelectedSupplier.Id,
+                new SupplierPaymentBody(null, VendorPaymentMode, VendorPaymentAmount, VendorPaymentReference, VendorPaymentNotes));
+
+            var idx = Suppliers.IndexOf(SelectedSupplier);
+            if (idx >= 0) Suppliers[idx] = updated;
+            ApplySupplierFilter();
+            CloseVendorPaymentModal();
+            StatusMessage = $"Paid ₹{VendorPaymentAmount:N2} to {updated.Name}.";
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"Vendor payment failed: {ex.Message}";
+        }
+        finally
+        {
+            IsLoading = false;
+        }
+    }
 
     private void ApplyFilter()
     {

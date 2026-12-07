@@ -12,7 +12,8 @@ public sealed record WhiteLabelConfig(
     string GstinDefault = "",
     string State = "Maharashtra",
     string StateCode = "27",
-    string SupportPhone = "")
+    string SupportPhone = "",
+    string ServerBaseUrl = "http://localhost:5051")
 {
     public static WhiteLabelConfig LoadFromJson(string json)
     {

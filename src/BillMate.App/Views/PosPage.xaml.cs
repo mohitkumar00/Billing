@@ -149,6 +149,12 @@ public partial class PosPage : ContentPage
         }
     }
 
+    private void OnClearCategoryFilterClicked(object? sender, EventArgs e)
+    {
+        _vm.SelectedParentCategory = null;
+        _vm.SelectedSubCategory = null;
+    }
+
     private void OnWindowsKeyDown(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
     {
         switch (e.Key)

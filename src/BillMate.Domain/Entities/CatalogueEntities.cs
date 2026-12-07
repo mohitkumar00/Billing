@@ -50,6 +50,19 @@ public sealed class Category : BaseEntity
             SortOrder = sortOrder
         };
     }
+
+    public void Update(string name, Guid? parentId = null, int sortOrder = 0)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+            throw new DomainException("VAL_081", "Category name is required.");
+        if (parentId == Id)
+            throw new DomainException("VAL_081", "Category cannot be its own parent.");
+
+        Name = name.Trim();
+        ParentId = parentId;
+        SortOrder = sortOrder;
+        MarkUpdated();
+    }
 }
 
 public sealed class ProductVariant : BaseEntity

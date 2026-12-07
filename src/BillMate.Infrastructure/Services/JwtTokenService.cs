@@ -13,7 +13,7 @@ public sealed class JwtOptions
     public const string SectionName = "Jwt";
     public string Issuer { get; set; } = "BillMate.Local";
     public string Audience { get; set; } = "BillMate.Clients";
-    public string SigningKey { get; set; } = "BillMate_Default_Dev_Signing_Key_Change_In_Prod_32BytesMin!";
+    public string SigningKey { get; set; } = string.Empty;
     public int AccessTokenMinutes { get; set; } = 15;
 }
 

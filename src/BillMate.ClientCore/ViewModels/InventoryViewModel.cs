@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using BillMate.Application.Features.Categories;
 using BillMate.Application.Features.Products;
 using BillMate.ClientCore.Api;
 using BillMate.ClientCore.Services;
@@ -12,18 +13,34 @@ public sealed partial class InventoryViewModel : StatefulViewModelBase
     private readonly IBillMateApi _api;
     private readonly INavigationService? _navigation;
 
-    // Default GST Tax Slabs (seeded in database)
-    public static readonly (string Name, decimal Rate, Guid Id)[] AvailableTaxSlabs =
-    [
-        ("GST 0% (Exempt)", 0m, Guid.Parse("11c47336-26dd-4fc7-a3db-795b35c380a2")),
-        ("GST 5%", 5m, Guid.Parse("9f246e81-a1a2-4a80-a2af-ea3d922b27a3")),
-        ("GST 12%", 12m, Guid.Parse("0af1a280-1d2b-414c-b09c-fd27504ea22f")),
-        ("GST 18%", 18m, Guid.Parse("de966963-150e-4888-9449-6e2cddfb88bc")),
-        ("GST 28%", 28m, Guid.Parse("5878dcdf-1d82-4ca0-a668-26ff5f5b2437"))
-    ];
-
+    public ObservableCollection<TaxSlabDto> TaxSlabs { get; } = [];
     public ObservableCollection<ProductDto> Products { get; } = [];
     public ObservableCollection<ProductDto> FilteredProducts { get; } = [];
+    public ObservableCollection<CategoryDto> Categories { get; } = [];
+    public ObservableCollection<CategoryDto> SubCategories { get; } = [];
+
+    [ObservableProperty]
+    private CategoryDto? _selectedParentCategory;
+
+    [ObservableProperty]
+    private CategoryDto? _selectedSubCategory;
+
+    [ObservableProperty]
+    private CategoryDto? _newProductParentCategory;
+
+    [ObservableProperty]
+    private CategoryDto? _newProductSubCategory;
+
+    public ObservableCollection<CategoryDto> NewProductSubCategories { get; } = [];
+
+    [ObservableProperty]
+    private bool _isCategoryDialogOpen;
+
+    [ObservableProperty]
+    private string _newCategoryName = string.Empty;
+
+    [ObservableProperty]
+    private CategoryDto? _newCategoryParent;
 
     [ObservableProperty]
     private string _searchQuery = string.Empty;
@@ -81,7 +98,7 @@ public sealed partial class InventoryViewModel : StatefulViewModelBase
     private bool _hasSelectedImage;
 
     [ObservableProperty]
-    private int _selectedTaxSlabIndex = 3; // Defaults to GST 18%
+    private TaxSlabDto? _selectedTaxSlab;
 
     public InventoryViewModel(IBillMateApi api, INavigationService? navigation = null)
     {
@@ -109,17 +126,80 @@ public sealed partial class InventoryViewModel : StatefulViewModelBase
 
     partial void OnSearchQueryChanged(string value) => ApplyFilter();
     partial void OnSelectedFilterIndexChanged(int value) => ApplyFilter();
+    partial void OnSelectedParentCategoryChanged(CategoryDto? value)
+    {
+        SubCategories.Clear();
+        if (value is not null)
+        {
+            foreach (var c in value.Children) SubCategories.Add(c);
+        }
+        SelectedSubCategory = null;
+        ApplyFilter();
+    }
+    partial void OnSelectedSubCategoryChanged(CategoryDto? value) => ApplyFilter();
+    partial void OnNewProductParentCategoryChanged(CategoryDto? value)
+    {
+        NewProductSubCategories.Clear();
+        if (value is not null)
+        {
+            foreach (var c in value.Children) NewProductSubCategories.Add(c);
+        }
+        NewProductSubCategory = null;
+    }
 
     [RelayCommand]
     public async Task LoadInventoryAsync(CancellationToken ct = default)
     {
         await SafeExecuteAsync(async () =>
         {
-            var list = await _api.SearchProductsAsync(null, 200, ct);
+            await LoadTaxSlabsAsync(ct);
+
+            try
+            {
+                var cats = await _api.GetCategoriesAsync(ct);
+                Categories.Clear();
+                foreach (var c in cats) Categories.Add(c);
+            }
+            catch { }
+
+            var activeCatId = SelectedSubCategory?.Id ?? SelectedParentCategory?.Id;
+            var list = await _api.SearchProductsAsync(null, 200, activeCatId, ct);
             Products.Clear();
             foreach (var p in list) Products.Add(p);
             ApplyFilter();
             IsEmpty = Products.Count == 0;
+        });
+    }
+
+    private async Task LoadTaxSlabsAsync(CancellationToken ct)
+    {
+        var slabs = await _api.GetTaxSlabsAsync(ct);
+        var previousId = SelectedTaxSlab?.Id;
+        TaxSlabs.Clear();
+        foreach (var slab in slabs) TaxSlabs.Add(slab);
+
+        SelectedTaxSlab = (previousId.HasValue ? TaxSlabs.FirstOrDefault(s => s.Id == previousId.Value) : null)
+            ?? TaxSlabs.FirstOrDefault(s => s.IsDefault)
+            ?? TaxSlabs.FirstOrDefault();
+    }
+
+    [RelayCommand]
+    public async Task CreateCategoryAsync(CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(NewCategoryName))
+        {
+            ToastMessage = "Category name is required.";
+            return;
+        }
+
+        await SafeExecuteAsync(async () =>
+        {
+            await _api.CreateCategoryAsync(new CreateCategoryCommand(NewCategoryName.Trim(), NewCategoryParent?.Id), ct);
+            ToastMessage = $"Category '{NewCategoryName.Trim()}' created.";
+            NewCategoryName = string.Empty;
+            NewCategoryParent = null;
+            IsCategoryDialogOpen = false;
+            await LoadInventoryAsync(ct);
         });
     }
 
@@ -136,6 +216,17 @@ public sealed partial class InventoryViewModel : StatefulViewModelBase
                 p.Name.Contains(q, StringComparison.OrdinalIgnoreCase) ||
                 p.Sku.Contains(q, StringComparison.OrdinalIgnoreCase) ||
                 (p.Barcode != null && p.Barcode.Contains(q, StringComparison.OrdinalIgnoreCase)));
+        }
+
+        if (SelectedSubCategory is not null)
+        {
+            query = query.Where(p => p.CategoryId == SelectedSubCategory.Id);
+        }
+        else if (SelectedParentCategory is not null)
+        {
+            var validIds = new HashSet<Guid> { SelectedParentCategory.Id };
+            foreach (var child in SelectedParentCategory.Children) validIds.Add(child.Id);
+            query = query.Where(p => p.CategoryId.HasValue && validIds.Contains(p.CategoryId.Value));
         }
 
         query = SelectedFilterIndex switch
@@ -230,7 +321,7 @@ public sealed partial class InventoryViewModel : StatefulViewModelBase
         NewProductUnit = "PCS";
         NewProductImagePath = string.Empty;
         HasSelectedImage = false;
-        SelectedTaxSlabIndex = 3; // GST 18%
+        SelectedTaxSlab = TaxSlabs.FirstOrDefault(s => s.IsDefault) ?? TaxSlabs.FirstOrDefault();
         IsNewProductDialogOpen = true;
     }
 
@@ -263,12 +354,21 @@ public sealed partial class InventoryViewModel : StatefulViewModelBase
             return;
         }
 
-        var slab = AvailableTaxSlabs[Math.Clamp(SelectedTaxSlabIndex, 0, AvailableTaxSlabs.Length - 1)];
-
         await SafeExecuteAsync(async () =>
         {
+            if (SelectedTaxSlab is null)
+            {
+                await LoadTaxSlabsAsync(ct);
+            }
+
+            if (SelectedTaxSlab is null)
+            {
+                ToastMessage = "No tax slabs configured for this business.";
+                return;
+            }
+
             var cmd = new CreateProductCommand(
-                TaxSlabId: slab.Id,
+                TaxSlabId: SelectedTaxSlab.Id,
                 Sku: NewProductSku.Trim().ToUpperInvariant(),
                 Name: NewProductName.Trim(),
                 SellingPrice: NewProductSellingPrice,
@@ -280,7 +380,8 @@ public sealed partial class InventoryViewModel : StatefulViewModelBase
                 Barcode: string.IsNullOrWhiteSpace(NewProductBarcode) ? null : NewProductBarcode.Trim(),
                 IsService: false,
                 IsTaxInclusive: true,
-                ImagePath: string.IsNullOrWhiteSpace(NewProductImagePath) ? null : NewProductImagePath.Trim());
+                ImagePath: string.IsNullOrWhiteSpace(NewProductImagePath) ? null : NewProductImagePath.Trim(),
+                CategoryId: NewProductSubCategory?.Id ?? NewProductParentCategory?.Id);
 
             var created = await _api.CreateProductAsync(cmd, ct);
             ToastMessage = $"Product '{created.Name}' created successfully with {created.CurrentStock:0.#} {created.Unit} stock!";
