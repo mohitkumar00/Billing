@@ -1,4 +1,4 @@
-name: Build BillMate APK & Windows EXE
+name: Build BillMate Flutter & .NET Artifacts
 
 on:
   push:
@@ -18,7 +18,7 @@ on:
 
 jobs:
   test:
-    name: Run Unit Tests
+    name: Run .NET & Flutter Tests
     runs-on: windows-latest
     timeout-minutes: 20
 
@@ -32,16 +32,26 @@ jobs:
           dotnet-version: '10.0.x'
           dotnet-quality: 'preview'
 
-      - name: Restore Dependencies
-        shell: pwsh
-        run: dotnet restore BillMate.sln --configfile nuget.config
-
-      - name: Run Domain, Application & ClientCore Tests
+      - name: Restore & Test .NET Backend
         shell: pwsh
         run: |
+          dotnet restore BillMate.sln --configfile nuget.config
           dotnet test tests/BillMate.Domain.Tests/BillMate.Domain.Tests.csproj --configuration Release --no-restore
           dotnet test tests/BillMate.Application.Tests/BillMate.Application.Tests.csproj --configuration Release --no-restore
-          dotnet test tests/BillMate.ClientCore.Tests/BillMate.ClientCore.Tests.csproj --configuration Release --no-restore
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+
+      - name: Run Flutter Analyze & Tests
+        shell: pwsh
+        run: |
+          Push-Location src/BillMate.Flutter
+          flutter pub get
+          flutter analyze --no-fatal-infos
+          flutter test
+          Pop-Location
 
   build-windows:
     name: Build Windows Desktop App & Setup EXE
@@ -59,23 +69,26 @@ jobs:
           dotnet-version: '10.0.x'
           dotnet-quality: 'preview'
 
-      - name: Restore Dependencies
-        shell: pwsh
-        run: dotnet restore BillMate.sln --configfile nuget.config
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
 
-      - name: Build Windows Desktop App
+      - name: Build Flutter Windows App
         shell: pwsh
         run: |
+          Push-Location src/BillMate.Flutter
+          flutter pub get
+          flutter build windows --release
+          Pop-Location
           New-Item -ItemType Directory -Force -Path artifacts/desktop | Out-Null
-          dotnet publish src/BillMate.App/BillMate.App.csproj `
-            -c Release `
-            -p:WindowsPackageType=None `
-            -o artifacts/desktop
+          Copy-Item -Recurse -Force src/BillMate.Flutter/build/windows/x64/runner/Release/* artifacts/desktop/
 
       - name: Build ASP.NET Core Windows Service API
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path artifacts/api | Out-Null
+          dotnet restore src/BillMate.Api/BillMate.Api.csproj --configfile nuget.config
           dotnet publish src/BillMate.Api/BillMate.Api.csproj `
             -c Release `
             -r win-x64 `
@@ -99,7 +112,6 @@ jobs:
             $iscc = @("C:\Program Files (x86)\Inno Setup 6\ISCC.exe", "C:\Program Files\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
           }
           if ($iscc) {
-            Write-Host "Found Inno Setup at: $iscc"
             & $iscc `
               "/DAppName=BillMate Billing" `
               "/DAppSlug=BillMate_Billing" `
@@ -107,8 +119,6 @@ jobs:
               "/DDesktopStageDir=$((Resolve-Path artifacts/desktop).Path)" `
               "/DOutputDir=$((Resolve-Path artifacts/installer).Path)" `
               installer/BillMate.Setup/BillMate.iss
-          } else {
-            Write-Warning "Inno Setup compiler not found on runner."
           }
 
       - name: Upload Windows Setup Installer (.exe)
@@ -129,7 +139,7 @@ jobs:
     name: Build Android APK
     needs: test
     runs-on: windows-latest
-    timeout-minutes: 35
+    timeout-minutes: 30
 
     steps:
       - name: Checkout Repository
@@ -138,86 +148,55 @@ jobs:
       - name: Setup Java JDK 17
         uses: actions/setup-java@v4
         with:
-          distribution: 'microsoft'
+          distribution: 'temurin'
           java-version: '17'
 
-      - name: Setup .NET SDK
-        uses: actions/setup-dotnet@v4
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
         with:
-          dotnet-version: '10.0.x'
-          dotnet-quality: 'preview'
-
-      - name: Install .NET MAUI Android Workload
-        shell: pwsh
-        run: |
-          Write-Host "Active dotnet SDK version:"
-          dotnet --version
-          dotnet workload install maui-android `
-            --skip-manifest-update `
-            --source https://api.nuget.org/v3/index.json `
-            --ignore-failed-sources
-          dotnet workload restore src/BillMate.App/BillMate.App.csproj `
-            -p:EnableAndroidTarget=true `
-            --configfile nuget.config
-
-      - name: Accept Android SDK Licenses
-        shell: pwsh
-        run: |
-          $sdkmanager = "$env:ANDROID_HOME\cmdline-tools\latest\bin\sdkmanager.bat"
-          if (Test-Path $sdkmanager) {
-            Write-Host "Accepting licenses using: $sdkmanager"
-            echo "y" | & $sdkmanager --licenses
-          } else {
-            Write-Host "ANDROID_HOME: $env:ANDROID_HOME"
-          }
-
-      - name: Create CI Android Signing Keystore
-        shell: pwsh
-        run: |
-          $keystore = "$env:RUNNER_TEMP\billmate-ci.keystore"
-          keytool -genkeypair -v -keystore $keystore `
-            -alias billmate `
-            -keyalg RSA -keysize 2048 -validity 10000 `
-            -storepass "BillMatePass123" -keypass "BillMatePass123" `
-            -dname "CN=BillMate, OU=Retail, O=BillMate, L=Bengaluru, ST=Karnataka, C=IN"
-          Write-Host "Generated CI signing keystore at: $keystore"
+          channel: 'stable'
 
       - name: Build Android APK
         shell: pwsh
         run: |
+          Push-Location src/BillMate.Flutter
+          flutter pub get
+          flutter build apk --release
+          Pop-Location
           New-Item -ItemType Directory -Force -Path artifacts/android | Out-Null
-          $androidSdk = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { "C:\Android\android-sdk" }
-          $keystore = "$env:RUNNER_TEMP\billmate-ci.keystore"
-          Write-Host "Using Android SDK at: $androidSdk"
-          Write-Host "Using Java SDK at: $env:JAVA_HOME"
-          Write-Host "Using Keystore at: $keystore"
-
-          dotnet restore src/BillMate.App/BillMate.App.csproj `
-            -p:EnableAndroidTarget=true `
-            --configfile nuget.config
-
-          $buildArgs = @(
-            "publish", "src/BillMate.App/BillMate.App.csproj",
-            "-c", "Release",
-            "-p:EnableAndroidTarget=true",
-            "-p:PublishTrimmed=false",
-            "-p:RunAOTCompilation=false",
-            "-p:AndroidSdkDirectory=$androidSdk",
-            "-p:JavaSdkDirectory=$env:JAVA_HOME",
-            "-p:AcceptAndroidSDKLicenses=true",
-            "-p:AndroidPackageFormat=apk",
-            "-p:AndroidKeyStore=true",
-            "-p:AndroidSigningKeyStore=$keystore",
-            "-p:AndroidSigningKeyAlias=billmate",
-            "-p:AndroidSigningStorePass=BillMatePass123",
-            "-p:AndroidSigningKeyPass=BillMatePass123",
-            "-o", "artifacts/android"
-          )
-          & dotnet @buildArgs
+          Copy-Item src/BillMate.Flutter/build/app/outputs/flutter-apk/app-release.apk artifacts/android/BillMate-release.apk
 
       - name: Upload Android APK
         uses: actions/upload-artifact@v4
         with:
           name: BillMate-Android-APK
           path: artifacts/android/*.apk
+          if-no-files-found: warn
+
+  build-web:
+    name: Build Flutter Web Bundle
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+
+      - name: Build Web Release
+        run: |
+          cd src/BillMate.Flutter
+          flutter pub get
+          flutter build web --release
+
+      - name: Upload Web Bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: BillMate-Web-Bundle
+          path: src/BillMate.Flutter/build/web/
           if-no-files-found: warn

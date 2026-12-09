@@ -59,9 +59,9 @@ builder.Services.AddCors(options =>
     {
         var origins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];
         if (origins.Length > 0)
-            policy.WithOrigins(origins).AllowAnyHeader().AllowAnyMethod();
+            policy.WithOrigins(origins).AllowAnyHeader().AllowAnyMethod().AllowCredentials();
         else if (builder.Environment.IsDevelopment())
-            policy.AllowAnyOrigin().AllowAnyHeader().AllowAnyMethod();
+            policy.SetIsOriginAllowed(_ => true).AllowAnyHeader().AllowAnyMethod().AllowCredentials();
     });
 });
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
@@ -170,6 +170,12 @@ if (app.Environment.IsDevelopment())
 }
 
 app.UseForwardedHeaders();
+var webRoot = app.Environment.WebRootPath ?? Path.Combine(app.Environment.ContentRootPath, "wwwroot");
+if (Directory.Exists(webRoot))
+{
+    app.UseDefaultFiles();
+    app.UseStaticFiles();
+}
 app.UseRateLimiter();
 app.UseCors("AdminPortal");
 app.UseAuthentication();
@@ -212,6 +218,10 @@ app.MapHealthChecks("/health");
 app.MapGet("/health/ping", () => Results.Ok(new { status = "ok", service = "BillMate.Api" }));
 app.MapBillMateApiV1();
 app.MapHub<SyncHub>("/hubs/sync");
+if (File.Exists(Path.Combine(webRoot, "index.html")))
+{
+    app.MapFallbackToFile("index.html");
+}
 
 if (builder.Configuration.GetValue("Database:AutoMigrateOnStartup", false))
 {

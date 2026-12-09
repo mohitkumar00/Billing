@@ -1,0 +1,13 @@
+{
+  "BusinessName": "Demo Retail Store",
+  "AppTitle": "BillMate Billing",
+  "LogoPath": "",
+  "PrimaryColor": "#1D4ED8",
+  "AccentColor": "#EA580C",
+  "InvoicePrefix": "INV",
+  "GSTINDefault": "",
+  "State": "Maharashtra",
+  "StateCode": "27",
+  "SupportPhone": "",
+  "ServerBaseUrl": "http://localhost:5051"
+}
