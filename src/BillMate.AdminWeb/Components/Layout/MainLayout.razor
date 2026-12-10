@@ -4,7 +4,17 @@
 
 <div class="shell">
     <header class="topbar">
-        <div class="brand">BillMate <span>Super Admin</span></div>
+        <div class="topbar-left">
+            <div class="brand">BillMate <span>Super Admin</span></div>
+            @if (Auth.IsAuthenticated)
+            {
+                <nav class="topnav">
+                    <NavLink href="/" Match="NavLinkMatch.All" class="nav-link">Shops &amp; Branches</NavLink>
+                    <NavLink href="/payments" class="nav-link">Payments &amp; Collections</NavLink>
+                    <NavLink href="/audit-logs" class="nav-link">Audit Log</NavLink>
+                </nav>
+            }
+        </div>
         @if (Auth.IsAuthenticated)
         {
             <div class="topbar-right">

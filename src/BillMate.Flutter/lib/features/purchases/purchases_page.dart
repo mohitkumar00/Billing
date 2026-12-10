@@ -72,13 +72,16 @@ class _PurchasesPageState extends ConsumerState<PurchasesPage> {
     final api = ref.read(billMateApiProvider);
     List<SupplierDto> suppliers = const [];
     List<ProductDto> products = const [];
+    List<CategoryDto> categories = const [];
     try {
       final res = await Future.wait([
         api.getSuppliers(),
-        api.searchProducts(limit: 80),
+        api.searchProducts(limit: 100),
+        api.getCategories(),
       ]);
       suppliers = res[0] as List<SupplierDto>;
       products = res[1] as List<ProductDto>;
+      categories = res[2] as List<CategoryDto>;
     } catch (e) {
       if (mounted) {
         final isHindi = ref.read(localeProvider).languageCode == 'hi';
@@ -91,6 +94,8 @@ class _PurchasesPageState extends ConsumerState<PurchasesPage> {
     SupplierDto? selectedSupplier = suppliers.firstOrNull;
     final List<_PoDraftLine> lines = [];
     final notesCtrl = TextEditingController();
+    final paidCtrl = TextEditingController();
+    String payMode = 'Cash';
     bool saving = false;
 
     final created = await showAppBottomSheet<bool>(
@@ -152,7 +157,7 @@ class _PurchasesPageState extends ConsumerState<PurchasesPage> {
                         onPressed: products.isEmpty
                             ? null
                             : () async {
-                                final line = await _showAddPoLineDialog(ctx, products);
+                                final line = await _showAddPoLineDialog(ctx, products, categories);
                                 if (line != null) {
                                   setModalState(() => lines.add(line));
                                 }
@@ -206,6 +211,50 @@ class _PurchasesPageState extends ConsumerState<PurchasesPage> {
                     controller: notesCtrl,
                     decoration: const InputDecoration(labelText: 'Notes / Vendor Ref (Optional)'),
                   ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: paidCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          onChanged: (_) => setModalState(() {}),
+                          decoration: const InputDecoration(
+                            labelText: 'Amount Paid Now (₹) — Optional',
+                            hintText: '0.00',
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          Text('Remaining Due', style: TextStyle(fontSize: 11, color: context.bm.textMuted)),
+                          Text(
+                            formatInr((total - (double.tryParse(paidCtrl.text.trim()) ?? 0)).clamp(0, total)),
+                            style: tabularMoneyStyle.copyWith(
+                              fontSize: 15,
+                              color: DesignTokens.warning,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                  if ((double.tryParse(paidCtrl.text.trim()) ?? 0) > 0) ...[
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        for (final m in ['Cash', 'UPI', 'BankTransfer'])
+                          ChoiceChip(
+                            selected: payMode == m,
+                            label: Text(m),
+                            onSelected: (_) => setModalState(() => payMode = m),
+                          ),
+                      ],
+                    ),
+                  ],
                   const SizedBox(height: 14),
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -225,6 +274,7 @@ class _PurchasesPageState extends ConsumerState<PurchasesPage> {
                                 AppToast.showError(ctx, 'Select a vendor and add at least one item.');
                                 return;
                               }
+                              final paidNow = (double.tryParse(paidCtrl.text.trim()) ?? 0).clamp(0, total);
                               setModalState(() => saving = true);
                               try {
                                 await api.createPurchaseOrder({
@@ -241,6 +291,8 @@ class _PurchasesPageState extends ConsumerState<PurchasesPage> {
                                       .toList(),
                                   if (notesCtrl.text.trim().isNotEmpty)
                                     'notes': notesCtrl.text.trim(),
+                                  if (paidNow > 0) 'paidAmount': paidNow,
+                                  if (paidNow > 0) 'paymentMode': payMode,
                                 });
                                 if (ctx.mounted) Navigator.pop(ctx, true);
                               } catch (e) {
@@ -334,77 +386,272 @@ class _PurchasesPageState extends ConsumerState<PurchasesPage> {
 
   Future<_PoDraftLine?> _showAddPoLineDialog(
     BuildContext parentCtx,
-    List<ProductDto> products,
+    List<ProductDto> initialProducts,
+    List<CategoryDto> categories,
   ) async {
-    ProductDto selected = products.first;
+    final api = ref.read(billMateApiProvider);
+    List<ProductDto> visibleProducts = initialProducts;
+    ProductDto? selected = initialProducts.firstOrNull;
+    String? selectedParentCatId;
+    String? selectedSubCatId;
+    bool searching = false;
+    final searchCtrl = TextEditingController();
     final qtyCtrl = TextEditingController(text: '10');
     final costCtrl = TextEditingController(
-      text: (selected.purchasePrice > 0 ? selected.purchasePrice : selected.sellingPrice)
-          .toStringAsFixed(2),
+      text: selected != null
+          ? (selected.purchasePrice > 0 ? selected.purchasePrice : selected.sellingPrice)
+              .toStringAsFixed(2)
+          : '',
     );
+
+    Future<void> runSearch(StateSetter setDlgState) async {
+      setDlgState(() => searching = true);
+      try {
+        final effectiveCatId = selectedSubCatId ?? selectedParentCatId;
+        final res = await api.searchProducts(
+          q: searchCtrl.text.trim().isEmpty ? null : searchCtrl.text.trim(),
+          categoryId: effectiveCatId,
+          limit: 100,
+        );
+        if (!parentCtx.mounted) return;
+        setDlgState(() {
+          visibleProducts = res;
+          if (selected == null || !res.any((p) => p.id == selected!.id)) {
+            selected = res.firstOrNull;
+            if (selected != null) {
+              costCtrl.text = (selected!.purchasePrice > 0
+                      ? selected!.purchasePrice
+                      : selected!.sellingPrice)
+                  .toStringAsFixed(2);
+            }
+          }
+          searching = false;
+        });
+      } catch (_) {
+        if (parentCtx.mounted) setDlgState(() => searching = false);
+      }
+    }
 
     return showDialog<_PoDraftLine>(
       context: parentCtx,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDlgState) => AlertDialog(
-          title: const Text('Add Purchase Item'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              DropdownButtonFormField<ProductDto>(
-                value: selected,
-                decoration: const InputDecoration(labelText: 'Item *'),
-                items: [
-                  for (final p in products)
-                    DropdownMenuItem(value: p, child: Text(p.name, overflow: TextOverflow.ellipsis)),
-                ],
-                onChanged: (v) {
-                  if (v == null) return;
-                  setDlgState(() {
-                    selected = v;
-                    costCtrl.text =
-                        (v.purchasePrice > 0 ? v.purchasePrice : v.sellingPrice).toStringAsFixed(2);
-                  });
-                },
+        builder: (ctx, setDlgState) {
+          final parentObj =
+              categories.where((c) => c.id == selectedParentCatId).firstOrNull;
+          final subCats = parentObj?.children ?? const <CategoryDto>[];
+
+          return AlertDialog(
+            title: const Text('Add Purchase Item'),
+            content: SizedBox(
+              width: 480,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (categories.isNotEmpty) ...[
+                      Row(
+                        children: [
+                          Expanded(
+                            child: DropdownButtonFormField<String?>(
+                              value: selectedParentCatId,
+                              isExpanded: true,
+                              decoration: const InputDecoration(
+                                labelText: 'Category',
+                                isDense: true,
+                              ),
+                              items: [
+                                const DropdownMenuItem<String?>(
+                                  value: null,
+                                  child: Text('All Categories'),
+                                ),
+                                for (final c in categories)
+                                  DropdownMenuItem<String?>(
+                                    value: c.id,
+                                    child: Text(c.name, overflow: TextOverflow.ellipsis),
+                                  ),
+                              ],
+                              onChanged: (v) {
+                                setDlgState(() {
+                                  selectedParentCatId = v;
+                                  selectedSubCatId = null;
+                                });
+                                runSearch(setDlgState);
+                              },
+                            ),
+                          ),
+                          if (subCats.isNotEmpty) ...[
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: DropdownButtonFormField<String?>(
+                                value: selectedSubCatId,
+                                isExpanded: true,
+                                decoration: const InputDecoration(
+                                  labelText: 'Subcategory',
+                                  isDense: true,
+                                ),
+                                items: [
+                                  const DropdownMenuItem<String?>(
+                                    value: null,
+                                    child: Text('All Subcategories'),
+                                  ),
+                                  for (final sub in subCats)
+                                    DropdownMenuItem<String?>(
+                                      value: sub.id,
+                                      child: Text(sub.name, overflow: TextOverflow.ellipsis),
+                                    ),
+                                ],
+                                onChanged: (v) {
+                                  setDlgState(() => selectedSubCatId = v);
+                                  runSearch(setDlgState);
+                                },
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                    ],
+                    TextField(
+                      controller: searchCtrl,
+                      decoration: InputDecoration(
+                        labelText: 'Search by item name, SKU, or barcode',
+                        prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                        isDense: true,
+                        suffixIcon: searchCtrl.text.isNotEmpty
+                            ? IconButton(
+                                icon: const Icon(Icons.close_rounded, size: 18),
+                                onPressed: () {
+                                  searchCtrl.clear();
+                                  runSearch(setDlgState);
+                                },
+                              )
+                            : null,
+                      ),
+                      onChanged: (_) => runSearch(setDlgState),
+                    ),
+                    const SizedBox(height: 10),
+                    Container(
+                      height: 200,
+                      decoration: BoxDecoration(
+                        border: Border.all(color: context.bm.borderSubtle),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: searching
+                          ? const Center(child: CircularProgressIndicator(strokeWidth: 2))
+                          : visibleProducts.isEmpty
+                              ? Center(
+                                  child: Text(
+                                    'No matching items found',
+                                    style: TextStyle(fontSize: 13, color: context.bm.textMuted),
+                                  ),
+                                )
+                              : ListView.separated(
+                                  itemCount: visibleProducts.length,
+                                  separatorBuilder: (_, __) => const Divider(height: 1),
+                                  itemBuilder: (_, i) {
+                                    final p = visibleProducts[i];
+                                    final isSel = selected?.id == p.id;
+                                    final catLabel = [
+                                      if (p.parentCategoryName != null && p.parentCategoryName!.isNotEmpty)
+                                        p.parentCategoryName!,
+                                      if (p.categoryName != null && p.categoryName!.isNotEmpty)
+                                        p.categoryName!,
+                                    ].join(' › ');
+                                    final meta = [
+                                      if (catLabel.isNotEmpty) catLabel,
+                                      'SKU: ${p.sku}',
+                                      'Stock: ${p.currentStock.toStringAsFixed(0)} ${p.unit}',
+                                    ].join(' • ');
+
+                                    return ListTile(
+                                      dense: true,
+                                      selected: isSel,
+                                      selectedTileColor: context.bm.primarySoft,
+                                      title: Text(
+                                        p.name,
+                                        style: const TextStyle(fontWeight: FontWeight.w600),
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                      subtitle: Text(
+                                        meta,
+                                        style: const TextStyle(fontSize: 11.5),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                      trailing: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Text(
+                                            formatInr(p.purchasePrice > 0 ? p.purchasePrice : p.sellingPrice),
+                                            style: tabularMoneyStyle.copyWith(fontSize: 12.5),
+                                          ),
+                                          if (isSel) ...[
+                                            const SizedBox(width: 6),
+                                            Icon(
+                                              Icons.check_circle_rounded,
+                                              size: 18,
+                                              color: Theme.of(context).colorScheme.primary,
+                                            ),
+                                          ],
+                                        ],
+                                      ),
+                                      onTap: () {
+                                        setDlgState(() {
+                                          selected = p;
+                                          costCtrl.text = (p.purchasePrice > 0
+                                                  ? p.purchasePrice
+                                                  : p.sellingPrice)
+                                              .toStringAsFixed(2);
+                                        });
+                                      },
+                                    );
+                                  },
+                                ),
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: qtyCtrl,
+                            keyboardType: TextInputType.number,
+                            decoration: const InputDecoration(labelText: 'Quantity *'),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: TextField(
+                            controller: costCtrl,
+                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                            decoration: const InputDecoration(labelText: 'Unit Cost (₹) *'),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
               ),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: qtyCtrl,
-                      keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(labelText: 'Quantity *'),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: TextField(
-                      controller: costCtrl,
-                      keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(labelText: 'Unit Cost (₹) *'),
-                    ),
-                  ),
-                ],
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+              ElevatedButton(
+                onPressed: selected == null
+                    ? null
+                    : () {
+                        final qty = double.tryParse(qtyCtrl.text.trim()) ?? 0;
+                        final cost = double.tryParse(costCtrl.text.trim()) ?? 0;
+                        if (qty <= 0 || cost <= 0) {
+                          AppToast.showError(ctx, 'Enter valid quantity and unit cost.');
+                          return;
+                        }
+                        Navigator.pop(ctx, _PoDraftLine(product: selected!, qty: qty, unitCost: cost));
+                      },
+                child: const Text('Add'),
               ),
             ],
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-            ElevatedButton(
-              onPressed: () {
-                final qty = double.tryParse(qtyCtrl.text.trim()) ?? 0;
-                final cost = double.tryParse(costCtrl.text.trim()) ?? 0;
-                if (qty <= 0 || cost <= 0) {
-                  AppToast.showError(ctx, 'Enter valid quantity and unit cost.');
-                  return;
-                }
-                Navigator.pop(ctx, _PoDraftLine(product: selected, qty: qty, unitCost: cost));
-              },
-              child: const Text('Add'),
-            ),
-          ],
-        ),
+          );
+        },
       ),
     );
   }
@@ -498,6 +745,7 @@ class _PurchasesPageState extends ConsumerState<PurchasesPage> {
       ),
     );
     if (ok == true) {
+      ref.read(catalogRefreshProvider.notifier).state++;
       if (mounted) AppToast.showSuccess(context, 'Stock received & payment updated!');
       _load();
     }

@@ -144,6 +144,11 @@ class BillMateApi {
     return ProductDto.fromJson(res.data!);
   }
 
+  Future<ProductDto> updateProduct(String id, Map<String, dynamic> body) async {
+    final res = await _dio.put<Map<String, dynamic>>('/api/v1/products/$id', data: body);
+    return ProductDto.fromJson(res.data!);
+  }
+
   Future<ProductDto> adjustStock({
     required String productId,
     required double quantityDelta,
@@ -415,6 +420,17 @@ class BillMateApi {
     return res.data ?? const [];
   }
 
+  Future<Map<String, dynamic>> getProfitAndLoss(DateTime from, DateTime to) async {
+    final res = await _dio.get<Map<String, dynamic>>(
+      '/api/v1/reports/profit-loss',
+      queryParameters: {
+        'from': from.toUtc().toIso8601String(),
+        'to': to.toUtc().toIso8601String(),
+      },
+    );
+    return res.data ?? const {};
+  }
+
   Future<List<dynamic>> getExpenses({DateTime? from, DateTime? to}) async {
     final res = await _dio.get<List<dynamic>>(
       '/api/v1/expenses',
@@ -501,3 +517,6 @@ class BillMateApi {
 final billMateApiProvider = Provider<BillMateApi>((ref) {
   return BillMateApi(ref.watch(dioProvider));
 });
+
+/// Incremented whenever products or stock levels change in Inventory/Purchases/POS.
+final catalogRefreshProvider = StateProvider<int>((ref) => 0);

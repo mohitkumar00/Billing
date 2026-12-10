@@ -95,6 +95,16 @@ public sealed class Product : BaseEntity, IAggregateRoot
         MarkUpdated();
     }
 
+    public void UpdatePurchasePrice(decimal purchasePrice)
+    {
+        if (purchasePrice < 0m)
+            throw new DomainException("VAL_032", "Product prices cannot be negative.");
+
+        PurchasePrice = decimal.Round(purchasePrice, 2, MidpointRounding.AwayFromZero);
+        RowVersion++;
+        MarkUpdated();
+    }
+
     public void UpdateDetails(
         Guid taxSlabId,
         string sku,

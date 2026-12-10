@@ -23,14 +23,24 @@ import '../../shared/widgets/state_views.dart';
 class _CartLine {
   final ProductDto product;
   double quantity;
-  double discountAmount;
+  double discountPercent;
+  final TextEditingController discountCtrl;
 
   _CartLine({required this.product})
       : quantity = 1,
-        discountAmount = 0;
+        discountPercent = 0,
+        discountCtrl = TextEditingController();
 
-  double get lineTotal =>
-      ((product.sellingPrice * quantity) - discountAmount).clamp(0, double.infinity);
+  double get grossAmount => product.sellingPrice * quantity;
+
+  double get discountAmount {
+    if (discountPercent <= 0) return 0;
+    return (grossAmount * (discountPercent.clamp(0, 100) / 100)).clamp(0, grossAmount).toDouble();
+  }
+
+  double get lineTotal => (grossAmount - discountAmount).clamp(0, double.infinity);
+
+  void dispose() => discountCtrl.dispose();
 
   double get taxAmount {
     if (product.gstRate <= 0) return 0;
@@ -98,6 +108,9 @@ class _PosPageState extends ConsumerState<PosPage> {
     _searchCtrl.dispose();
     _searchFocus.dispose();
     _tenderCtrl.dispose();
+    for (final line in _cart) {
+      line.dispose();
+    }
     super.dispose();
   }
 
@@ -323,34 +336,45 @@ class _PosPageState extends ConsumerState<PosPage> {
       final api = ref.read(billMateApiProvider);
       final created = await api.createInvoice(payload);
       if (mounted) {
+        for (final line in _cart) {
+          line.dispose();
+        }
         setState(() {
           _lastCompletedInvoice = created;
           _cart.clear();
+          _selectedCustomer = null;
           _tenderCtrl.clear();
           _submitting = false;
         });
+        _loadCatalog(query: _searchCtrl.text.trim());
       }
     } catch (e) {
+      final isHindi = ref.read(localeProvider).languageCode == 'hi';
+      final mapped = ApiErrorMapper.map(e, isHindi: isHindi);
       final store = ref.read(offlineStoreProvider);
-      if (store.isSupported) {
+      if (mapped.isNetworkError && store.isSupported) {
         final localId = const Uuid().v4();
         await ref
             .read(syncStatusProvider.notifier)
             .enqueueOfflineInvoice(localId, payload);
         if (mounted) {
+          for (final line in _cart) {
+            line.dispose();
+          }
           setState(() {
             _lastCompletedInvoice = InvoiceDto(
               id: localId,
               invoiceNumber: 'OFFLINE-${localId.substring(0, 6).toUpperCase()}',
               customerName: _selectedCustomer?.name,
               customerPhone: _selectedCustomer?.phone,
-              status: 'Paid',
+              status: paid >= grand ? 'Paid' : (paid > 0 ? 'Partial' : 'Confirmed'),
               grandTotal: grand,
               paidAmount: paid,
               balanceDue: (grand - paid).clamp(0, grand),
               issuedAt: DateTime.now(),
             );
             _cart.clear();
+            _selectedCustomer = null;
             _tenderCtrl.clear();
             _submitting = false;
           });
@@ -358,14 +382,16 @@ class _PosPageState extends ConsumerState<PosPage> {
         }
       } else if (mounted) {
         setState(() => _submitting = false);
-        final isHindi = ref.read(localeProvider).languageCode == 'hi';
-        AppToast.showError(context, ApiErrorMapper.message(e, isHindi: isHindi));
+        AppToast.showError(context, mapped.message);
       }
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<int>(catalogRefreshProvider, (_, __) {
+      if (mounted) _loadCatalog(query: _searchCtrl.text.trim());
+    });
     final l10n = AppLocalizations(ref.watch(localeProvider));
     final isDesktop = MediaQuery.sizeOf(context).width >= 900;
 
@@ -439,6 +465,11 @@ class _PosPageState extends ConsumerState<PosPage> {
                 ),
               ),
               const SizedBox(width: 8),
+              IconButton(
+                tooltip: 'Refresh Stock',
+                icon: const Icon(Icons.refresh_rounded),
+                onPressed: () => _loadCatalog(query: _searchCtrl.text.trim()),
+              ),
               OutlinedButton.icon(
                 onPressed: _showMiscItemDialog,
                 icon: const Icon(Icons.flash_on_rounded, size: 18),
@@ -822,6 +853,9 @@ class _PosPageState extends ConsumerState<PosPage> {
                 onPressed: _cart.isEmpty
                     ? null
                     : () => setState(() {
+                          for (final line in _cart) {
+                            line.dispose();
+                          }
                           _cart.clear();
                           _selectedCustomer = null;
                         }),
@@ -887,6 +921,7 @@ class _PosPageState extends ConsumerState<PosPage> {
                                 if (line.quantity > 1) {
                                   line.quantity -= 1;
                                 } else {
+                                  line.dispose();
                                   _cart.removeAt(i);
                                 }
                               });
@@ -925,6 +960,46 @@ class _PosPageState extends ConsumerState<PosPage> {
                               setState(() => line.quantity += 1);
                             },
                           ),
+                          const SizedBox(width: 6),
+                          SizedBox(
+                            width: 72,
+                            height: 34,
+                            child: TextField(
+                              controller: line.discountCtrl,
+                              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                              textAlign: TextAlign.center,
+                              textAlignVertical: TextAlignVertical.center,
+                              style: tabularMoneyStyle.copyWith(fontSize: 13, color: bm.textPrimary),
+                              decoration: InputDecoration(
+                                isDense: true,
+                                filled: true,
+                                fillColor: bm.surfaceCard,
+                                contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
+                                hintText: '0',
+                                suffixText: '%',
+                                suffixStyle: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: bm.textSecondary,
+                                ),
+                                hintStyle: TextStyle(fontSize: 12, color: bm.textMuted),
+                                enabledBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(8),
+                                  borderSide: BorderSide(color: bm.borderSubtle),
+                                ),
+                                focusedBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(8),
+                                  borderSide: BorderSide(color: Theme.of(context).colorScheme.primary),
+                                ),
+                              ),
+                              onChanged: (val) {
+                                setState(() {
+                                  line.discountPercent = (double.tryParse(val.trim()) ?? 0).clamp(0, 100);
+                                });
+                              },
+                            ),
+                          ),
+                          const SizedBox(width: 6),
                           SizedBox(
                             width: 78,
                             child: Text(

@@ -29,6 +29,12 @@ public sealed class Business : BaseEntity, IAggregateRoot
     public string ShopCode { get; private set; } = string.Empty;
     public BusinessStatus Status { get; private set; } = BusinessStatus.Active;
     public DateTimeOffset? SubscriptionExpiresAt { get; private set; }
+    public Guid? ParentBusinessId { get; private set; }
+    public string? BranchLabel { get; private set; }
+    public string? PlanName { get; private set; }
+    public BillingCycle BillingCycle { get; private set; } = BillingCycle.Monthly;
+    public decimal SubscriptionAmount { get; private set; }
+    public DateTimeOffset? NextBillingDate { get; private set; }
 
     private Business() { }
 
@@ -131,4 +137,77 @@ public sealed class Business : BaseEntity, IAggregateRoot
         StateCode = stateCode.Trim();
         MarkUpdated();
     }
+
+    public void AttachToParent(Guid parentBusinessId, string? branchLabel = null)
+    {
+        if (parentBusinessId == Guid.Empty || parentBusinessId == Id)
+            throw new DomainException("VAL_023", "Invalid parent business reference.");
+
+        ParentBusinessId = parentBusinessId;
+        BranchLabel = string.IsNullOrWhiteSpace(branchLabel) ? null : branchLabel.Trim();
+        MarkUpdated();
+    }
+
+    public void ConfigureBillingPlan(
+        string? planName,
+        BillingCycle billingCycle,
+        decimal subscriptionAmount,
+        DateTimeOffset? nextBillingDate)
+    {
+        if (subscriptionAmount < 0)
+            throw new DomainException("VAL_024", "Subscription amount cannot be negative.");
+
+        PlanName = string.IsNullOrWhiteSpace(planName) ? null : planName.Trim();
+        BillingCycle = billingCycle;
+        SubscriptionAmount = decimal.Round(subscriptionAmount, 2);
+        NextBillingDate = nextBillingDate;
+        MarkUpdated();
+    }
+
+    public void UpdateDetailsBySuperAdmin(
+        string name,
+        string addressLine1,
+        string city,
+        string state,
+        string stateCode,
+        string pincode,
+        string phone,
+        string? gstin,
+        bool isComposition,
+        BusinessType businessType,
+        string invoicePrefix,
+        string? branchLabel)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+            throw new DomainException("VAL_020", "Business name is required.");
+        if (string.IsNullOrWhiteSpace(stateCode) || stateCode.Trim().Length != 2)
+            throw new DomainException("VAL_021", "Valid 2-digit Indian GST state code is required.");
+
+        var validatedGstin = ValueObjects.Gstin.CreateOptional(gstin);
+        if (validatedGstin is not null && validatedGstin.StateCode != stateCode.Trim())
+            throw new DomainException("VAL_022", "Business GSTIN state code does not match selected state code.");
+
+        Name = name.Trim();
+        AddressLine1 = addressLine1.Trim();
+        City = city.Trim();
+        State = state.Trim();
+        StateCode = stateCode.Trim();
+        Pincode = pincode.Trim();
+        Phone = phone.Trim();
+        Gstin = validatedGstin?.Value;
+        Pan = validatedGstin?.Pan;
+        IsComposition = isComposition;
+        BusinessType = businessType;
+        InvoicePrefix = string.IsNullOrWhiteSpace(invoicePrefix) ? "INV" : invoicePrefix.Trim().ToUpperInvariant();
+        BranchLabel = string.IsNullOrWhiteSpace(branchLabel) ? null : branchLabel.Trim();
+        MarkUpdated();
+    }
+
+    public DateTimeOffset ComputeNextCycleDate(DateTimeOffset fromDate) => BillingCycle switch
+    {
+        BillingCycle.Monthly => fromDate.AddMonths(1),
+        BillingCycle.Quarterly => fromDate.AddMonths(3),
+        BillingCycle.Yearly => fromDate.AddYears(1),
+        _ => fromDate.AddMonths(1)
+    };
 }

@@ -26,6 +26,7 @@ class _InventoryPageState extends ConsumerState<InventoryPage> {
   String? _error;
   List<ProductDto> _products = const [];
   List<CategoryDto> _categories = const [];
+  List<TaxSlabDto> _taxSlabs = const [];
   String? _selectedParentCategoryId;
   String? _selectedSubCategoryId;
   String _search = '';
@@ -58,11 +59,13 @@ class _InventoryPageState extends ConsumerState<InventoryPage> {
       final results = await Future.wait([
         api.searchProducts(q: _search, limit: 100, categoryId: _effectiveCategoryId),
         api.getCategories(),
+        api.getTaxSlabs(),
       ]);
       if (mounted) {
         setState(() {
           _products = results[0] as List<ProductDto>;
           _categories = results[1] as List<CategoryDto>;
+          _taxSlabs = results[2] as List<TaxSlabDto>;
           _loading = false;
         });
       }
@@ -121,20 +124,62 @@ class _InventoryPageState extends ConsumerState<InventoryPage> {
     return null;
   }
 
-  Future<void> _showAddProductSheet(AppLocalizations l10n) async {
+  Future<void> _showAddProductSheet(AppLocalizations l10n, {ProductDto? existing}) async {
     final session = ref.read(sessionProvider);
-    final nameCtrl = TextEditingController();
-    final priceCtrl = TextEditingController();
-    final stockCtrl = TextEditingController(text: '0');
-    final unitCtrl = TextEditingController(text: 'PCS');
-    final barcodeCtrl = TextEditingController();
-    final mrpCtrl = TextEditingController();
-    final skuCtrl = TextEditingController();
-    final lowStockCtrl = TextEditingController(text: '5');
-    double gstRate = 0;
-    bool showMore = false;
+    if (_taxSlabs.isEmpty) {
+      try {
+        _taxSlabs = await ref.read(billMateApiProvider).getTaxSlabs();
+      } catch (_) {}
+    }
+    if (!mounted) return;
+    final isEdit = existing != null;
+    final nameCtrl = TextEditingController(text: existing?.name ?? '');
+    final priceCtrl = TextEditingController(
+      text: existing != null ? existing.sellingPrice.toStringAsFixed(2) : '',
+    );
+    final purchasePriceCtrl = TextEditingController(
+      text: existing != null && existing.purchasePrice > 0
+          ? existing.purchasePrice.toStringAsFixed(2)
+          : '',
+    );
+    final stockCtrl = TextEditingController(
+      text: existing != null ? existing.currentStock.toStringAsFixed(0) : '0',
+    );
+    final unitCtrl = TextEditingController(text: existing?.unit ?? 'PCS');
+    final barcodeCtrl = TextEditingController(text: existing?.barcode ?? '');
+    final mrpCtrl = TextEditingController(
+      text: existing != null && existing.mrp > 0 ? existing.mrp.toStringAsFixed(2) : '',
+    );
+    final skuCtrl = TextEditingController(text: existing?.sku ?? '');
+    final lowStockCtrl = TextEditingController(
+      text: existing != null ? existing.lowStockThreshold.toStringAsFixed(0) : '5',
+    );
+    final defaultSlab = (existing != null
+            ? _taxSlabs.where((t) => (t.rate - existing.gstRate).abs() < 0.01).firstOrNull
+            : null) ??
+        _taxSlabs.where((t) => t.isDefault).firstOrNull ??
+        _taxSlabs.firstOrNull;
+    String? selectedTaxSlabId = defaultSlab?.id;
+    double gstRate = existing?.gstRate ?? defaultSlab?.rate ?? 0;
+    bool showMore = isEdit;
     String? selectedParentCatId;
     String? selectedSubCatId;
+    if (existing?.categoryId != null) {
+      for (final c in _categories) {
+        if (c.id == existing!.categoryId) {
+          selectedParentCatId = c.id;
+          break;
+        }
+        for (final sub in c.children) {
+          if (sub.id == existing.categoryId) {
+            selectedParentCatId = c.id;
+            selectedSubCatId = sub.id;
+            break;
+          }
+        }
+        if (selectedParentCatId != null) break;
+      }
+    }
 
     final created = await showModalBottomSheet<bool>(
       context: context,
@@ -158,7 +203,10 @@ class _InventoryPageState extends ConsumerState<InventoryPage> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(l10n.tr('stock_add_item'), style: Theme.of(ctx).textTheme.titleMedium),
+                Text(
+                  isEdit ? 'Edit Item — ${existing.name}' : l10n.tr('stock_add_item'),
+                  style: Theme.of(ctx).textTheme.titleMedium,
+                ),
                 const SizedBox(height: 14),
                 TextField(
                   controller: nameCtrl,
@@ -254,14 +302,16 @@ class _InventoryPageState extends ConsumerState<InventoryPage> {
                       decoration: const InputDecoration(labelText: 'Selling Price (₹) *'),
                     ),
                   ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: TextField(
-                      controller: stockCtrl,
-                      keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(labelText: 'Opening Stock *'),
+                  if (!isEdit) ...[
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: TextField(
+                        controller: stockCtrl,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(labelText: 'Opening Stock *'),
+                      ),
                     ),
-                  ),
+                  ],
                 ],
               ),
               const SizedBox(height: 12),
@@ -313,32 +363,51 @@ class _InventoryPageState extends ConsumerState<InventoryPage> {
                   children: [
                     Expanded(
                       child: TextField(
-                        controller: mrpCtrl,
+                        controller: purchasePriceCtrl,
                         keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(labelText: 'MRP (₹)'),
+                        decoration: const InputDecoration(labelText: 'Purchase Price (₹)'),
                       ),
                     ),
                     const SizedBox(width: 12),
                     Expanded(
                       child: TextField(
-                        controller: lowStockCtrl,
+                        controller: mrpCtrl,
                         keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(labelText: 'Low Stock Alert'),
+                        decoration: const InputDecoration(labelText: 'MRP (₹)'),
                       ),
                     ),
                   ],
                 ),
                 const SizedBox(height: 12),
+                TextField(
+                  controller: lowStockCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(labelText: 'Low Stock Alert'),
+                ),
+                const SizedBox(height: 12),
                 Wrap(
                   spacing: 8,
-                  children: [
-                    for (final g in [0.0, 5.0, 12.0, 18.0, 28.0])
-                      ChoiceChip(
-                        selected: gstRate == g,
-                        label: Text('GST ${g.toInt()}%'),
-                        onSelected: (_) => setModalState(() => gstRate = g),
-                      ),
-                  ],
+                  runSpacing: 8,
+                  children: _taxSlabs.isNotEmpty
+                      ? [
+                          for (final slab in _taxSlabs)
+                            ChoiceChip(
+                              selected: selectedTaxSlabId == slab.id,
+                              label: Text(slab.name),
+                              onSelected: (_) => setModalState(() {
+                                selectedTaxSlabId = slab.id;
+                                gstRate = slab.rate;
+                              }),
+                            ),
+                        ]
+                      : [
+                          for (final g in [0.0, 5.0, 12.0, 18.0, 28.0])
+                            ChoiceChip(
+                              selected: gstRate == g,
+                              label: Text('GST ${g.toInt()}%'),
+                              onSelected: (_) => setModalState(() => gstRate = g),
+                            ),
+                        ],
                 ),
               ],
               const SizedBox(height: 16),
@@ -357,20 +426,52 @@ class _InventoryPageState extends ConsumerState<InventoryPage> {
                         : skuCtrl.text.trim();
                     final effectiveCategoryId =
                         selectedSubCatId ?? selectedParentCatId;
+                    final resolvedSlabId = selectedTaxSlabId ??
+                        _taxSlabs
+                            .where((t) => (t.rate - gstRate).abs() < 0.01)
+                            .firstOrNull
+                            ?.id ??
+                        _taxSlabs.firstOrNull?.id;
+                    if (resolvedSlabId == null || resolvedSlabId.isEmpty) {
+                      AppToast.showError(ctx, 'Tax slabs not loaded yet. Please try again.');
+                      return;
+                    }
+                    final purchasePrice = double.tryParse(purchasePriceCtrl.text.trim()) ?? 0;
+                    final mrpVal = double.tryParse(mrpCtrl.text.trim()) ?? price;
+                    final lowStockVal = double.tryParse(lowStockCtrl.text.trim()) ?? 5;
+                    final unitVal = unitCtrl.text.trim().isEmpty ? 'PCS' : unitCtrl.text.trim().toUpperCase();
                     try {
-                      await ref.read(billMateApiProvider).createProduct({
-                        'name': name,
-                        'sku': sku,
-                        if (effectiveCategoryId != null) 'categoryId': effectiveCategoryId,
-                        if (barcodeCtrl.text.trim().isNotEmpty) 'barcode': barcodeCtrl.text.trim(),
-                        'sellingPrice': price,
-                        'mrp': double.tryParse(mrpCtrl.text.trim()) ?? price,
-                        'openingStock': double.tryParse(stockCtrl.text.trim()) ?? 0,
-                        'lowStockThreshold': double.tryParse(lowStockCtrl.text.trim()) ?? 5,
-                        'unit': unitCtrl.text.trim().isEmpty ? 'PCS' : unitCtrl.text.trim().toUpperCase(),
-                        'gstRate': gstRate,
-                        'isTaxInclusive': true,
-                      });
+                      if (isEdit) {
+                        await ref.read(billMateApiProvider).updateProduct(existing.id, {
+                          'name': name,
+                          'sku': sku,
+                          'taxSlabId': resolvedSlabId,
+                          if (effectiveCategoryId != null) 'categoryId': effectiveCategoryId,
+                          if (barcodeCtrl.text.trim().isNotEmpty) 'barcode': barcodeCtrl.text.trim(),
+                          'sellingPrice': price,
+                          'purchasePrice': purchasePrice,
+                          'mrp': mrpVal,
+                          'lowStockThreshold': lowStockVal,
+                          'unit': unitVal,
+                          'isService': existing.isService,
+                          'isTaxInclusive': existing.isTaxInclusive,
+                        });
+                      } else {
+                        await ref.read(billMateApiProvider).createProduct({
+                          'name': name,
+                          'sku': sku,
+                          'taxSlabId': resolvedSlabId,
+                          if (effectiveCategoryId != null) 'categoryId': effectiveCategoryId,
+                          if (barcodeCtrl.text.trim().isNotEmpty) 'barcode': barcodeCtrl.text.trim(),
+                          'sellingPrice': price,
+                          'purchasePrice': purchasePrice,
+                          'mrp': mrpVal,
+                          'openingStock': double.tryParse(stockCtrl.text.trim()) ?? 0,
+                          'lowStockThreshold': lowStockVal,
+                          'unit': unitVal,
+                          'isTaxInclusive': true,
+                        });
+                      }
                       if (ctx.mounted) Navigator.pop(ctx, true);
                     } catch (e) {
                       if (ctx.mounted) {
@@ -379,7 +480,7 @@ class _InventoryPageState extends ConsumerState<InventoryPage> {
                       }
                     }
                   },
-                  child: const Text('Save Item'),
+                  child: Text(isEdit ? 'Update Item' : 'Save Item'),
                 ),
               ),
             ],
@@ -388,7 +489,10 @@ class _InventoryPageState extends ConsumerState<InventoryPage> {
       },
     ),
     );
-    if (created == true) _load();
+    if (created == true) {
+      ref.read(catalogRefreshProvider.notifier).state++;
+      _load();
+    }
   }
 
   Future<void> _adjustStock(ProductDto p) async {
@@ -456,7 +560,10 @@ class _InventoryPageState extends ConsumerState<InventoryPage> {
         ),
       ),
     );
-    if (adjusted == true) _load();
+    if (adjusted == true) {
+      ref.read(catalogRefreshProvider.notifier).state++;
+      _load();
+    }
   }
 
   Future<void> _importExcel() async {
@@ -839,7 +946,12 @@ class _InventoryPageState extends ConsumerState<InventoryPage> {
                                   child: ListTile(
                                     minTileHeight: 68,
                                     title: Text(p.name, style: TextStyle(fontWeight: FontWeight.w600, color: bm.textPrimary)),
-                                    subtitle: Text('Selling: ${formatInr(p.sellingPrice)} • SKU: ${p.sku}', style: TextStyle(color: bm.textSecondary)),
+                                    subtitle: Text(
+                                      p.purchasePrice > 0
+                                          ? 'Sell: ${formatInr(p.sellingPrice)} • Buy: ${formatInr(p.purchasePrice)} • SKU: ${p.sku}'
+                                          : 'Selling: ${formatInr(p.sellingPrice)} • SKU: ${p.sku}',
+                                      style: TextStyle(color: bm.textSecondary),
+                                    ),
                                     trailing: Row(
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
@@ -848,7 +960,15 @@ class _InventoryPageState extends ConsumerState<InventoryPage> {
                                           color: color,
                                           backgroundColor: bg,
                                         ),
-                                        const SizedBox(width: 8),
+                                        if (session.isManagerOrOwner) ...[
+                                          const SizedBox(width: 4),
+                                          IconButton(
+                                            tooltip: 'Edit Item',
+                                            icon: Icon(Icons.edit_outlined, size: 20, color: bm.textSecondary),
+                                            onPressed: () => _showAddProductSheet(l10n, existing: p),
+                                          ),
+                                        ],
+                                        const SizedBox(width: 4),
                                         OutlinedButton(
                                           onPressed: () => _adjustStock(p),
                                           child: Text(session.isCashierOnly ? '+ Add Stock' : l10n.tr('stock_adjust')),

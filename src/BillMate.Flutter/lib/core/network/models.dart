@@ -97,13 +97,20 @@ class TaxSlabDto {
   final String id;
   final String name;
   final double rate;
+  final bool isDefault;
 
-  const TaxSlabDto({required this.id, required this.name, required this.rate});
+  const TaxSlabDto({
+    required this.id,
+    required this.name,
+    required this.rate,
+    this.isDefault = false,
+  });
 
   factory TaxSlabDto.fromJson(Map<String, dynamic> j) => TaxSlabDto(
         id: (j['id'] ?? '').toString(),
         name: j['name'] as String? ?? 'GST 0%',
-        rate: (j['rate'] as num?)?.toDouble() ?? 0,
+        rate: ((j['totalRate'] ?? j['rate']) as num?)?.toDouble() ?? 0,
+        isDefault: j['isDefault'] as bool? ?? false,
       );
 }
 
@@ -225,8 +232,8 @@ class InvoiceSummaryDto {
         invoiceType: j['invoiceType']?.toString() ?? 'TaxInvoice',
         paymentMode: j['paymentMode']?.toString(),
         grandTotal: (j['grandTotal'] as num?)?.toDouble() ?? 0,
-        paidAmount: (j['paidAmount'] as num?)?.toDouble() ?? 0,
-        balanceDue: (j['balanceDue'] as num?)?.toDouble() ?? 0,
+        paidAmount: ((j['amountPaid'] ?? j['paidAmount']) as num?)?.toDouble() ?? 0,
+        balanceDue: ((j['amountDue'] ?? j['balanceDue']) as num?)?.toDouble() ?? 0,
         issuedAt: DateTime.tryParse(
               (j['invoiceDate'] ?? j['issuedAt'] ?? '').toString(),
             ) ??
@@ -316,8 +323,8 @@ class InvoiceDto {
         totalTax: (j['totalTax'] as num?)?.toDouble() ?? 0,
         totalDiscount: (j['totalDiscount'] as num?)?.toDouble() ?? 0,
         grandTotal: (j['grandTotal'] as num?)?.toDouble() ?? 0,
-        paidAmount: (j['paidAmount'] as num?)?.toDouble() ?? 0,
-        balanceDue: (j['balanceDue'] as num?)?.toDouble() ?? 0,
+        paidAmount: ((j['amountPaid'] ?? j['paidAmount']) as num?)?.toDouble() ?? 0,
+        balanceDue: ((j['amountDue'] ?? j['balanceDue']) as num?)?.toDouble() ?? 0,
         issuedAt: DateTime.tryParse(
               (j['invoiceDate'] ?? j['issuedAt'] ?? '').toString(),
             ) ??
@@ -414,10 +421,10 @@ class PurchaseOrderDto {
         supplierName: j['supplierName'] as String? ?? '',
         status: j['status']?.toString() ?? 'Draft',
         paymentStatus: j['paymentStatus']?.toString() ?? 'Unpaid',
-        totalAmount: (j['totalAmount'] as num?)?.toDouble() ?? 0,
-        paidAmount: (j['paidAmount'] as num?)?.toDouble() ?? 0,
-        balanceDue: (j['balanceDue'] as num?)?.toDouble() ?? 0,
+        totalAmount: ((j['grandTotal'] ?? j['totalAmount']) as num?)?.toDouble() ?? 0,
+        paidAmount: ((j['amountPaid'] ?? j['paidAmount']) as num?)?.toDouble() ?? 0,
+        balanceDue: ((j['amountDue'] ?? j['balanceDue']) as num?)?.toDouble() ?? 0,
         orderDate: DateTime.tryParse(j['orderDate']?.toString() ?? '') ?? DateTime.now(),
-        hasBillDocument: j['hasBillDocument'] as bool? ?? false,
+        hasBillDocument: j['hasBillDocument'] as bool? ?? (j['billDocumentPath'] != null),
       );
 }

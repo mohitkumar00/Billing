@@ -72,23 +72,26 @@ class SaasCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final bm = context.bm;
-    final box = Container(
+    final content = padding != null ? Padding(padding: padding!, child: child) : child;
+    return Container(
       decoration: BoxDecoration(
-        color: backgroundColor ?? bm.surfaceCard,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: borderColor ?? bm.borderSubtle),
         boxShadow: bm.cardShadow,
       ),
-      child: padding != null ? Padding(padding: padding!, child: child) : child,
-    );
-
-    if (onTap == null) return box;
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(12),
-        onTap: onTap,
-        child: box,
+      child: Material(
+        color: backgroundColor ?? bm.surfaceCard,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: BorderSide(color: borderColor ?? bm.borderSubtle),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: onTap == null
+            ? content
+            : InkWell(
+                borderRadius: BorderRadius.circular(12),
+                onTap: onTap,
+                child: content,
+              ),
       ),
     );
   }

@@ -1,0 +1,92 @@
+@page "/audit-logs"
+@inject AdminApiClient Api
+@inject AdminAuthState Auth
+@inject NavigationManager Nav
+
+@if (!Auth.IsAuthenticated)
+{
+    <p class="muted">Redirecting to login...</p>
+}
+else
+{
+    <div class="page-header">
+        <div>
+            <h1>SuperAdmin Audit Log</h1>
+            <p class="muted">History of onboarding, status changes, credential resets, and payment collections.</p>
+        </div>
+        <button class="btn btn-secondary" @onclick="LoadAsync">Refresh</button>
+    </div>
+
+    @if (!string.IsNullOrEmpty(_bannerError))
+    {
+        <div class="alert alert-error">@_bannerError</div>
+    }
+
+    <div class="toolbar">
+        <input class="search-input" type="text" @bind="_search" @bind:event="oninput" placeholder="Search by shop code, action, or details..." />
+    </div>
+
+    <div class="card table-card">
+        <table>
+            <thead>
+                <tr>
+                    <th>Timestamp (UTC)</th>
+                    <th>Shop</th>
+                    <th>Action</th>
+                    <th>Details</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var log in FilteredLogs)
+                {
+                    <tr>
+                        <td>@log.CreatedAt.ToString("dd MMM yyyy HH:mm:ss")</td>
+                        <td><code>@log.ShopCode</code> @log.ShopName</td>
+                        <td><code>@log.Action</code></td>
+                        <td class="muted small">@(log.DetailsJson ?? "—")</td>
+                    </tr>
+                }
+                @if (!FilteredLogs.Any())
+                {
+                    <tr><td colspan="4" class="empty-row">No SuperAdmin audit entries yet.</td></tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+@code {
+    private List<SuperAdminAuditLogDto> _logs = [];
+    private string _search = string.Empty;
+    private string? _bannerError;
+
+    private IEnumerable<SuperAdminAuditLogDto> FilteredLogs => _logs.Where(l =>
+        string.IsNullOrWhiteSpace(_search) ||
+        l.ShopCode.Contains(_search, StringComparison.OrdinalIgnoreCase) ||
+        l.ShopName.Contains(_search, StringComparison.OrdinalIgnoreCase) ||
+        l.Action.Contains(_search, StringComparison.OrdinalIgnoreCase) ||
+        (l.DetailsJson?.Contains(_search, StringComparison.OrdinalIgnoreCase) ?? false));
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!Auth.IsAuthenticated)
+        {
+            Nav.NavigateTo("/login");
+            return;
+        }
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _bannerError = null;
+        try
+        {
+            _logs = (await Api.GetAuditLogsAsync(limit: 200)).ToList();
+        }
+        catch (Exception ex)
+        {
+            _bannerError = ex.Message;
+        }
+    }
+}

@@ -255,6 +255,19 @@ namespace BillMate.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(250)")
                         .HasColumnName("address_line2");
 
+                    b.Property<string>("BillingCycle")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasDefaultValue("Monthly")
+                        .HasColumnName("billing_cycle");
+
+                    b.Property<string>("BranchLabel")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("branch_label");
+
                     b.Property<Guid>("BusinessId")
                         .HasColumnType("uuid")
                         .HasColumnName("business_id");
@@ -336,10 +349,18 @@ namespace BillMate.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(200)")
                         .HasColumnName("name");
 
+                    b.Property<DateTimeOffset?>("NextBillingDate")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("next_billing_date");
+
                     b.Property<string>("Pan")
                         .HasMaxLength(10)
                         .HasColumnType("character varying(10)")
                         .HasColumnName("pan");
+
+                    b.Property<Guid?>("ParentBusinessId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("parent_business_id");
 
                     b.Property<string>("Phone")
                         .IsRequired()
@@ -352,6 +373,11 @@ namespace BillMate.Infrastructure.Persistence.Migrations
                         .HasMaxLength(10)
                         .HasColumnType("character varying(10)")
                         .HasColumnName("pincode");
+
+                    b.Property<string>("PlanName")
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)")
+                        .HasColumnName("plan_name");
 
                     b.Property<string>("ShopCode")
                         .IsRequired()
@@ -383,6 +409,12 @@ namespace BillMate.Infrastructure.Persistence.Migrations
                         .HasDefaultValue("Active")
                         .HasColumnName("status");
 
+                    b.Property<decimal>("SubscriptionAmount")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("numeric(18,2)")
+                        .HasDefaultValue(0m)
+                        .HasColumnName("subscription_amount");
+
                     b.Property<DateTimeOffset?>("SubscriptionExpiresAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("subscription_expires_at");
@@ -394,6 +426,8 @@ namespace BillMate.Infrastructure.Persistence.Migrations
                         .HasDefaultValueSql("NOW()");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("ParentBusinessId");
 
                     b.HasIndex("ShopCode")
                         .IsUnique();
@@ -2252,6 +2286,88 @@ namespace BillMate.Infrastructure.Persistence.Migrations
                     b.ToTable("stock_movements", (string)null);
                 });
 
+            modelBuilder.Entity("BillMate.Domain.Entities.SubscriptionPayment", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<decimal>("Amount")
+                        .HasColumnType("numeric(18,2)")
+                        .HasColumnName("amount");
+
+                    b.Property<Guid>("BusinessId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("business_id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at")
+                        .HasDefaultValueSql("NOW()");
+
+                    b.Property<DateTimeOffset?>("DeletedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("deleted_at");
+
+                    b.Property<DateTimeOffset>("DueDate")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("due_date");
+
+                    b.Property<bool>("IsDeleted")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("is_deleted");
+
+                    b.Property<string>("Notes")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("notes");
+
+                    b.Property<DateTimeOffset?>("PaidAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("paid_at");
+
+                    b.Property<string>("PaymentMode")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("payment_mode");
+
+                    b.Property<DateTimeOffset?>("PeriodEnd")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("period_end");
+
+                    b.Property<DateTimeOffset?>("PeriodStart")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("period_start");
+
+                    b.Property<string>("ReferenceNumber")
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)")
+                        .HasColumnName("reference_number");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("status");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at")
+                        .HasDefaultValueSql("NOW()");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BusinessId", "DueDate");
+
+                    b.HasIndex("Status", "DueDate");
+
+                    b.ToTable("subscription_payments", (string)null);
+                });
+
             modelBuilder.Entity("BillMate.Domain.Entities.Supplier", b =>
                 {
                     b.Property<Guid>("Id")
@@ -2668,6 +2784,14 @@ namespace BillMate.Infrastructure.Persistence.Migrations
                     b.ToTable("users", (string)null);
                 });
 
+            modelBuilder.Entity("BillMate.Domain.Entities.Business", b =>
+                {
+                    b.HasOne("BillMate.Domain.Entities.Business", null)
+                        .WithMany()
+                        .HasForeignKey("ParentBusinessId")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
             modelBuilder.Entity("BillMate.Domain.Entities.Category", b =>
                 {
                     b.HasOne("BillMate.Domain.Entities.Category", null)
@@ -2885,6 +3009,15 @@ namespace BillMate.Infrastructure.Persistence.Migrations
                     b.HasOne("BillMate.Domain.Entities.Product", null)
                         .WithMany()
                         .HasForeignKey("ProductId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("BillMate.Domain.Entities.SubscriptionPayment", b =>
+                {
+                    b.HasOne("BillMate.Domain.Entities.Business", null)
+                        .WithMany()
+                        .HasForeignKey("BusinessId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });

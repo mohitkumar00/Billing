@@ -78,6 +78,7 @@ public sealed class AppDbContext : DbContext, IApplicationDbContext
     public DbSet<AppSetting> AppSettings => Set<AppSetting>();
     public DbSet<Device> Devices => Set<Device>();
     public DbSet<SyncQueueItem> SyncQueue => Set<SyncQueueItem>();
+    public DbSet<SubscriptionPayment> SubscriptionPayments => Set<SubscriptionPayment>();
 
     public override Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
     {

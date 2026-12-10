@@ -36,8 +36,16 @@ internal sealed class BusinessConfiguration : IEntityTypeConfiguration<Business>
         builder.Property(x => x.ShopCode).HasColumnName("shop_code").HasMaxLength(30).IsRequired();
         builder.Property(x => x.Status).HasColumnName("status").HasConversion<string>().HasMaxLength(20).HasDefaultValue(Domain.Enums.BusinessStatus.Active).IsRequired();
         builder.Property(x => x.SubscriptionExpiresAt).HasColumnName("subscription_expires_at");
+        builder.Property(x => x.ParentBusinessId).HasColumnName("parent_business_id");
+        builder.Property(x => x.BranchLabel).HasColumnName("branch_label").HasMaxLength(100);
+        builder.Property(x => x.PlanName).HasColumnName("plan_name").HasMaxLength(80);
+        builder.Property(x => x.BillingCycle).HasColumnName("billing_cycle").HasConversion<string>().HasMaxLength(20).HasDefaultValue(Domain.Enums.BillingCycle.Monthly).IsRequired();
+        builder.Property(x => x.SubscriptionAmount).HasColumnName("subscription_amount").HasColumnType("numeric(18,2)").HasDefaultValue(0m).IsRequired();
+        builder.Property(x => x.NextBillingDate).HasColumnName("next_billing_date");
 
         builder.HasIndex(x => x.ShopCode).IsUnique();
+        builder.HasIndex(x => x.ParentBusinessId);
+        builder.HasOne<Business>().WithMany().HasForeignKey(x => x.ParentBusinessId).OnDelete(DeleteBehavior.Restrict);
     }
 }
 

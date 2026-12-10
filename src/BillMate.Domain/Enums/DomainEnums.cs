@@ -107,3 +107,19 @@ public enum PurchasePaymentStatus
     Partial = 1,
     Paid = 2
 }
+
+public enum BillingCycle
+{
+    Monthly = 1,
+    Quarterly = 2,
+    Yearly = 3,
+    Custom = 4
+}
+
+public enum SubscriptionPaymentStatus
+{
+    Scheduled = 1,
+    Paid = 2,
+    Overdue = 3,
+    Cancelled = 4
+}

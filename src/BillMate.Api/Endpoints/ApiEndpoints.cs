@@ -51,18 +51,68 @@ public static class ApiEndpoints
 
         // Super Admin endpoints
         var superAdmin = v1.MapGroup("/superadmin").RequireAuthorization("SuperAdmin");
-        superAdmin.MapGet("/shops", async (string? search, BusinessStatus? status, ISender sender, CancellationToken ct) =>
-            Results.Ok(await sender.Send(new GetShopsQuery(search, status), ct)));
+        superAdmin.MapGet("/shops", async (string? search, BusinessStatus? status, int? expiringWithinDays, ISender sender, CancellationToken ct) =>
+            Results.Ok(await sender.Send(new GetShopsQuery(search, status, expiringWithinDays), ct)));
+        superAdmin.MapGet("/shops/{id:guid}", async (Guid id, ISender sender, CancellationToken ct) =>
+            Results.Ok(await sender.Send(new GetShopDetailQuery(id), ct)));
         superAdmin.MapPost("/shops", async (OnboardShopCommand cmd, ISender sender, CancellationToken ct) =>
         {
             var created = await sender.Send(cmd, ct);
             return Results.Created($"/api/v1/superadmin/shops/{created.Id}", created);
         });
+        superAdmin.MapPut("/shops/{id:guid}", async (Guid id, UpdateShopProfileBody body, ISender sender, CancellationToken ct) =>
+            Results.Ok(await sender.Send(new UpdateShopProfileCommand(
+                id,
+                body.Name,
+                body.AddressLine1,
+                body.City,
+                body.State,
+                body.StateCode,
+                body.Pincode,
+                body.Phone,
+                body.Gstin,
+                body.IsComposition,
+                body.BusinessType,
+                body.InvoicePrefix,
+                body.BranchLabel,
+                body.PlanName,
+                body.BillingCycle,
+                body.SubscriptionAmount,
+                body.NextBillingDate), ct)));
         superAdmin.MapPatch("/shops/{id:guid}/status", async (Guid id, UpdateShopStatusBody body, ISender sender, CancellationToken ct) =>
-            Results.Ok(await sender.Send(new UpdateShopStatusCommand(id, body.Status, body.SubscriptionExpiresAt), ct)));
+            Results.Ok(await sender.Send(new UpdateShopStatusCommand(id, body.Status, body.SubscriptionExpiresAt, body.ApplyToBranches), ct)));
         superAdmin.MapPost("/shops/{id:guid}/reset-admin", async (Guid id, ResetShopAdminBody body, ISender sender, CancellationToken ct) =>
         {
             await sender.Send(new ResetShopAdminCredentialsCommand(id, body.NewPassword, body.NewPin), ct);
+            return Results.NoContent();
+        });
+        superAdmin.MapPost("/shops/{id:guid}/users/{userId:guid}/toggle-active", async (Guid id, Guid userId, ToggleShopUserActiveBody body, ISender sender, CancellationToken ct) =>
+        {
+            await sender.Send(new ToggleShopUserActiveCommand(id, userId, body.IsActive), ct);
+            return Results.NoContent();
+        });
+        superAdmin.MapGet("/audit-logs", async (Guid? businessId, string? search, int? limit, ISender sender, CancellationToken ct) =>
+            Results.Ok(await sender.Send(new GetSuperAdminAuditLogsQuery(businessId, search, limit ?? 100), ct)));
+        superAdmin.MapGet("/payments", async (Guid? businessId, SubscriptionPaymentStatus? status, string? search, ISender sender, CancellationToken ct) =>
+            Results.Ok(await sender.Send(new GetSubscriptionPaymentsQuery(businessId, status, search), ct)));
+        superAdmin.MapPost("/payments", async (CreateSubscriptionPaymentCommand cmd, ISender sender, CancellationToken ct) =>
+        {
+            var created = await sender.Send(cmd, ct);
+            return Results.Created($"/api/v1/superadmin/payments/{created.Id}", created);
+        });
+        superAdmin.MapPost("/payments/{paymentId:guid}/collect", async (Guid paymentId, CollectSubscriptionPaymentBody body, ISender sender, CancellationToken ct) =>
+            Results.Ok(await sender.Send(new CollectSubscriptionPaymentCommand(
+                paymentId,
+                body.PaymentMode,
+                body.ReferenceNumber,
+                body.PaidAt,
+                body.ExtendSubscription,
+                body.NewSubscriptionExpiresAt,
+                body.ScheduleNextCycle,
+                body.Notes), ct)));
+        superAdmin.MapDelete("/payments/{paymentId:guid}", async (Guid paymentId, string? notes, ISender sender, CancellationToken ct) =>
+        {
+            await sender.Send(new CancelSubscriptionPaymentCommand(paymentId, notes), ct);
             return Results.NoContent();
         });
 
@@ -96,6 +146,22 @@ public static class ApiEndpoints
             var created = await sender.Send(cmd, ct);
             return Results.Created($"/api/v1/products/{created.Id}", created);
         });
+        products.MapPut("/{id:guid}", async (Guid id, UpdateProductBody body, ISender sender, CancellationToken ct) =>
+            Results.Ok(await sender.Send(new UpdateProductCommand(
+                id,
+                body.TaxSlabId,
+                body.Sku,
+                body.Name,
+                body.SellingPrice,
+                body.PurchasePrice,
+                body.Mrp,
+                body.LowStockThreshold,
+                body.Unit,
+                body.Barcode,
+                body.HsnSacCode,
+                body.IsService,
+                body.IsTaxInclusive,
+                body.CategoryId), ct)));
         products.MapPut("/{id:guid}/category", async (Guid id, UpdateProductCategoryBody body, ISender sender, CancellationToken ct) =>
             Results.Ok(await sender.Send(new UpdateProductCategoryCommand(id, body.CategoryId), ct)));
         products.MapPost("/{id:guid}/stock-adjust", async (Guid id, BillMate.Application.Features.Products.StockAdjustBody body, ISender sender, CancellationToken ct) =>
@@ -288,6 +354,8 @@ public static class ApiEndpoints
             Results.Ok(await sender.Send(new GetCategorySalesAnalyticsQuery(from, to, parentCategoryId), ct)));
         reports.MapGet("/dead-stock", async (int? days, ISender sender, CancellationToken ct) =>
             Results.Ok(await sender.Send(new GetDeadStockReportQuery(days ?? 60), ct)));
+        reports.MapGet("/profit-loss", async (DateTimeOffset from, DateTimeOffset to, ISender sender, CancellationToken ct) =>
+            Results.Ok(await sender.Send(new GetProfitAndLossQuery(from, to), ct)));
 
         // Expenses (PRD 3.4.2)
         var expenses = secured.MapGroup("/expenses");

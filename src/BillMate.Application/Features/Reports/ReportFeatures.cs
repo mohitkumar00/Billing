@@ -94,6 +94,29 @@ public sealed record GetDeadStockReportQuery(int DaysWithoutSale = 60) : IQuery<
 [RequirePermission("reports.gst")]
 public sealed record ExportTallyXmlQuery(DateTimeOffset FromUtc, DateTimeOffset ToUtc) : IQuery<string>;
 
+public sealed record ExpenseCategoryBreakdownDto(
+    Guid ExpenseCategoryId,
+    string CategoryName,
+    decimal Amount,
+    int Count);
+
+public sealed record ProfitAndLossDto(
+    int InvoiceCount,
+    decimal GrossSales,
+    decimal TaxableSales,
+    decimal DiscountsGiven,
+    decimal CostOfGoodsSold,
+    decimal ItemMarginProfit,
+    decimal ItemMarginPercent,
+    decimal StockPurchaseExpenses,
+    decimal OperatingExpenses,
+    decimal TotalExpenses,
+    decimal NetCashProfit,
+    IReadOnlyList<ExpenseCategoryBreakdownDto> ExpenseBreakdown);
+
+[RequirePermission("reports.gst")]
+public sealed record GetProfitAndLossQuery(DateTimeOffset FromUtc, DateTimeOffset ToUtc) : IQuery<ProfitAndLossDto>;
+
 internal sealed class ReportHandlers :
     IRequestHandler<GetSalesSummaryQuery, SalesSummaryDto>,
     IRequestHandler<GetGstr1ReportQuery, Gstr1ReportDto>,
@@ -101,7 +124,8 @@ internal sealed class ReportHandlers :
     IRequestHandler<GetDayBookQuery, DayBookReportDto>,
     IRequestHandler<ExportTallyXmlQuery, string>,
     IRequestHandler<GetCategorySalesAnalyticsQuery, IReadOnlyList<CategorySalesDto>>,
-    IRequestHandler<GetDeadStockReportQuery, IReadOnlyList<DeadStockItemDto>>
+    IRequestHandler<GetDeadStockReportQuery, IReadOnlyList<DeadStockItemDto>>,
+    IRequestHandler<GetProfitAndLossQuery, ProfitAndLossDto>
 {
     private readonly IApplicationDbContext _db;
     private readonly ICurrentUserService _currentUser;
@@ -446,5 +470,92 @@ internal sealed class ReportHandlers :
         }
 
         return result.OrderByDescending(x => x.StockValue).ThenByDescending(x => x.DaysSinceLastSale).ToArray();
+    }
+
+    public async Task<ProfitAndLossDto> Handle(GetProfitAndLossQuery request, CancellationToken ct)
+    {
+        var businessId = _currentUser.BusinessId ?? throw new UnauthorizedAppException("AUTH_003", "Missing business context.");
+
+        var invoices = await _db.Invoices.AsNoTracking()
+            .Include(i => i.Items)
+            .Where(i => i.BusinessId == businessId
+                        && i.InvoiceDate >= request.FromUtc
+                        && i.InvoiceDate <= request.ToUtc
+                        && (i.InvoiceType == InvoiceType.TaxInvoice || i.InvoiceType == InvoiceType.BillOfSupply)
+                        && (i.Status == InvoiceStatus.Confirmed || i.Status == InvoiceStatus.Partial || i.Status == InvoiceStatus.Paid))
+            .ToListAsync(ct);
+
+        var purchasePrices = await _db.Products.AsNoTracking()
+            .Where(p => p.BusinessId == businessId)
+            .ToDictionaryAsync(p => p.Id, p => p.PurchasePrice, ct);
+
+        decimal grossSales = 0m, taxableSales = 0m, discountsGiven = 0m, cogs = 0m;
+        foreach (var inv in invoices)
+        {
+            grossSales += inv.GrandTotal;
+            taxableSales += inv.TaxableAmount;
+            discountsGiven += inv.DiscountTotal;
+            foreach (var item in inv.Items)
+            {
+                if (purchasePrices.TryGetValue(item.ProductId, out var unitPurchasePrice))
+                {
+                    cogs += item.Quantity * unitPurchasePrice;
+                }
+            }
+        }
+
+        grossSales = decimal.Round(grossSales, 2, MidpointRounding.AwayFromZero);
+        taxableSales = decimal.Round(taxableSales, 2, MidpointRounding.AwayFromZero);
+        discountsGiven = decimal.Round(discountsGiven, 2, MidpointRounding.AwayFromZero);
+        cogs = decimal.Round(cogs, 2, MidpointRounding.AwayFromZero);
+
+        var itemMarginProfit = decimal.Round(grossSales - cogs, 2, MidpointRounding.AwayFromZero);
+        var itemMarginPercent = grossSales > 0m
+            ? decimal.Round((itemMarginProfit / grossSales) * 100m, 2, MidpointRounding.AwayFromZero)
+            : 0m;
+
+        var fromDate = DateOnly.FromDateTime(request.FromUtc.DateTime);
+        var toDate = DateOnly.FromDateTime(request.ToUtc.DateTime);
+
+        var expenses = await _db.Expenses.AsNoTracking()
+            .Where(e => e.BusinessId == businessId && e.ExpenseDate >= fromDate && e.ExpenseDate <= toDate)
+            .ToListAsync(ct);
+
+        var expenseCategories = await _db.ExpenseCategories.AsNoTracking()
+            .Where(c => c.BusinessId == businessId)
+            .ToDictionaryAsync(c => c.Id, c => c.Name, ct);
+
+        decimal stockPurchaseExpenses = 0m, operatingExpenses = 0m;
+        var breakdown = new List<ExpenseCategoryBreakdownDto>();
+        foreach (var grp in expenses.GroupBy(e => e.ExpenseCategoryId))
+        {
+            var catName = expenseCategories.GetValueOrDefault(grp.Key, "Other");
+            var amount = decimal.Round(grp.Sum(e => e.Amount), 2, MidpointRounding.AwayFromZero);
+            if (string.Equals(catName, "Stock Purchase", StringComparison.OrdinalIgnoreCase))
+                stockPurchaseExpenses += amount;
+            else
+                operatingExpenses += amount;
+
+            breakdown.Add(new ExpenseCategoryBreakdownDto(grp.Key, catName, amount, grp.Count()));
+        }
+
+        stockPurchaseExpenses = decimal.Round(stockPurchaseExpenses, 2, MidpointRounding.AwayFromZero);
+        operatingExpenses = decimal.Round(operatingExpenses, 2, MidpointRounding.AwayFromZero);
+        var totalExpenses = decimal.Round(stockPurchaseExpenses + operatingExpenses, 2, MidpointRounding.AwayFromZero);
+        var netCashProfit = decimal.Round(grossSales - totalExpenses, 2, MidpointRounding.AwayFromZero);
+
+        return new ProfitAndLossDto(
+            InvoiceCount: invoices.Count,
+            GrossSales: grossSales,
+            TaxableSales: taxableSales,
+            DiscountsGiven: discountsGiven,
+            CostOfGoodsSold: cogs,
+            ItemMarginProfit: itemMarginProfit,
+            ItemMarginPercent: itemMarginPercent,
+            StockPurchaseExpenses: stockPurchaseExpenses,
+            OperatingExpenses: operatingExpenses,
+            TotalExpenses: totalExpenses,
+            NetCashProfit: netCashProfit,
+            ExpenseBreakdown: breakdown.OrderByDescending(b => b.Amount).ToArray());
     }
 }

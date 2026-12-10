@@ -67,18 +67,39 @@ abstract final class ApiErrorMapper {
 
     String? serverCode;
     String? serverMsg;
+    String? validationDetails;
     if (data is Map<String, dynamic>) {
       serverCode = data['code']?.toString();
       serverMsg = (data['message'] ?? data['detail'] ?? data['title'])?.toString();
-      if ((serverMsg == null || serverMsg.isEmpty) && data['errors'] is Map) {
+      if (data['errors'] is Map) {
         final errs = data['errors'] as Map;
-        final first = errs.values.firstOrNull;
-        if (first is List && first.isNotEmpty) {
-          serverMsg = first.first.toString();
+        final messages = <String>[];
+        for (final entry in errs.entries) {
+          final val = entry.value;
+          if (val is List && val.isNotEmpty) {
+            messages.addAll(val.map((e) => e.toString().trim()).where((s) => s.isNotEmpty));
+          } else if (val != null && val.toString().trim().isNotEmpty) {
+            messages.add(val.toString().trim());
+          }
+        }
+        if (messages.isNotEmpty) {
+          validationDetails = messages.take(3).join(' ');
         }
       }
     }
 
+    if (status == 400 || status == 422) {
+      final detail = validationDetails ?? serverMsg;
+      if (detail != null && detail.isNotEmpty) {
+        return AppException(detail, code: serverCode ?? 'BAD_REQUEST_$status');
+      }
+      return AppException(
+        isHindi
+            ? 'अमान्य डेटा। कृपया सभी फ़ील्ड जांचें।'
+            : 'Invalid details provided. Please check your input and try again.',
+        code: serverCode ?? 'BAD_REQUEST_$status',
+      );
+    }
     if (status == 401) {
       return AppException(
         isHindi
@@ -103,18 +124,56 @@ abstract final class ApiErrorMapper {
     }
     if (status == 404) {
       return AppException(
-        isHindi ? 'अनुरोधित जानकारी नहीं मिली।' : 'Requested item or bill was not found.',
+        serverMsg != null && serverMsg.isNotEmpty
+            ? serverMsg
+            : (isHindi ? 'अनुरोधित जानकारी नहीं मिली।' : 'Requested item or bill was not found.'),
         code: serverCode ?? 'NOT_FOUND',
       );
     }
-    if (status >= 400 && status < 500 && serverMsg != null && serverMsg.isNotEmpty) {
-      return AppException(serverMsg, code: serverCode);
+    if (status == 409) {
+      return AppException(
+        validationDetails ??
+            (serverMsg != null && serverMsg.isNotEmpty
+                ? serverMsg
+                : (isHindi
+                    ? 'यह जानकारी पहले से मौजूद है।'
+                    : 'This record already exists or conflicts with existing data.')),
+        code: serverCode ?? 'CONFLICT',
+      );
+    }
+    if (status == 413) {
+      return AppException(
+        isHindi
+            ? 'फ़ाइल बहुत बड़ी है। कृपया छोटी फ़ाइल चुनें।'
+            : 'Uploaded file is too large. Please choose a smaller file.',
+        code: serverCode ?? 'PAYLOAD_TOO_LARGE',
+      );
+    }
+    if (status == 429) {
+      return AppException(
+        isHindi
+            ? 'बहुत अधिक अनुरोध। कृपया कुछ सेकंड बाद प्रयास करें।'
+            : 'Too many requests. Please wait a moment and try again.',
+        code: serverCode ?? 'RATE_LIMITED',
+      );
+    }
+    if (status >= 400 && status < 500) {
+      final detail = validationDetails ?? serverMsg;
+      if (detail != null && detail.isNotEmpty) {
+        return AppException(detail, code: serverCode);
+      }
+      return AppException(
+        isHindi
+            ? 'अनुरोध पूरा नहीं हो सका। कृपया पुनः प्रयास करें।'
+            : 'Request could not be processed. Please check your details.',
+        code: serverCode ?? 'CLIENT_$status',
+      );
     }
     if (status >= 500) {
       return AppException(
         isHindi
             ? 'सर्वर में समस्या है। कृपया कुछ देर बाद प्रयास करें।'
-            : 'Server error. Please try again in a moment.',
+            : 'Server error ($status). Please try again in a moment.',
         code: serverCode ?? 'SERVER_$status',
       );
     }

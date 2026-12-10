@@ -123,7 +123,13 @@ public sealed record GetSupplierLedgerQuery(Guid SupplierId) : IQuery<SupplierLe
 public sealed record GetPurchaseOrderBillDocumentQuery(Guid PurchaseOrderId) : IQuery<string?>;
 
 [RequirePermission("purchases.manage")]
-public sealed record CreatePurchaseOrderCommand(Guid SupplierId, IReadOnlyList<PoLineInput> Items, string? Notes = null) : ICommand<Guid>;
+public sealed record CreatePurchaseOrderCommand(
+    Guid SupplierId,
+    IReadOnlyList<PoLineInput> Items,
+    string? Notes = null,
+    decimal PaidAmount = 0m,
+    PaymentMode? PaymentMode = null,
+    string? PaymentReference = null) : ICommand<Guid>;
 
 [RequirePermission("purchases.manage")]
 public sealed record UpdatePurchaseOrderCommand(Guid PurchaseOrderId, Guid SupplierId, IReadOnlyList<PoLineInput> Items, string? Notes = null) : ICommand<PurchaseOrderDto>;
@@ -259,10 +265,27 @@ internal sealed class PartyHandlers :
             query = query.Where(s => s.Name.ToLower().Contains(term) || s.Phone.Contains(term));
         }
 
-        return await query
+        var suppliers = await query
             .OrderBy(s => s.Name)
-            .Select(s => new SupplierDto(s.Id, s.Name, s.Phone, s.Gstin, s.PaymentTermsDays, s.OutstandingPayable))
             .ToListAsync(ct);
+
+        var unreceivedDueBySupplier = await _db.PurchaseOrders.AsNoTracking()
+            .Where(p => p.BusinessId == businessId
+                        && (p.Status == PurchaseOrderStatus.Draft || p.Status == PurchaseOrderStatus.Ordered)
+                        && p.AmountDue > 0m)
+            .GroupBy(p => p.SupplierId)
+            .Select(g => new { SupplierId = g.Key, Due = g.Sum(x => x.AmountDue) })
+            .ToDictionaryAsync(x => x.SupplierId, x => x.Due, ct);
+
+        return suppliers
+            .Select(s => new SupplierDto(
+                s.Id,
+                s.Name,
+                s.Phone,
+                s.Gstin,
+                s.PaymentTermsDays,
+                decimal.Round(s.OutstandingPayable + unreceivedDueBySupplier.GetValueOrDefault(s.Id, 0m), 2, MidpointRounding.AwayFromZero)))
+            .ToList();
     }
 
     public async Task<SupplierDto> Handle(CreateSupplierCommand request, CancellationToken ct)
@@ -334,12 +357,12 @@ internal sealed class PartyHandlers :
     public async Task<Guid> Handle(CreatePurchaseOrderCommand request, CancellationToken ct)
     {
         var businessId = _currentUser.BusinessId ?? throw new UnauthorizedAppException("AUTH_003", "Missing business context.");
+        var userId = _currentUser.UserId ?? throw new UnauthorizedAppException("AUTH_003", "Missing user context.");
         if (request.Items.Count == 0)
             throw new Domain.Exceptions.DomainException("PO_006", "Purchase order must have at least one item.");
 
-        var supplierExists = await _db.Suppliers.AnyAsync(s => s.Id == request.SupplierId && s.BusinessId == businessId, ct);
-        if (!supplierExists)
-            throw new NotFoundException("SUP_001", "Supplier not found.");
+        var supplier = await _db.Suppliers.FirstOrDefaultAsync(s => s.Id == request.SupplierId && s.BusinessId == businessId, ct)
+            ?? throw new NotFoundException("SUP_001", "Supplier not found.");
 
         var requestedProductIds = request.Items.Select(i => i.ProductId).Distinct().ToArray();
         var validProductCount = await _db.Products.CountAsync(p => p.BusinessId == businessId && requestedProductIds.Contains(p.Id), ct);
@@ -354,6 +377,31 @@ internal sealed class PartyHandlers :
         foreach (var item in request.Items)
         {
             po.AddItem(item.ProductId, item.OrderedQty, item.UnitCost, item.TaxAmount);
+        }
+
+        if (request.PaidAmount > 0m)
+        {
+            var payAmount = Math.Min(po.GrandTotal, request.PaidAmount);
+            po.ApplyPayment(payAmount);
+            _db.SupplierPayments.Add(SupplierPayment.Create(
+                businessId,
+                supplier.Id,
+                request.PaymentMode ?? PaymentMode.Cash,
+                payAmount,
+                userId,
+                po.Id,
+                request.PaymentReference,
+                $"Advance payment on {po.PoNumber}"));
+
+            var expenseCategoryId = await EnsureStockPurchaseCategoryIdAsync(businessId, ct);
+            _db.Expenses.Add(Expense.Create(
+                businessId: businessId,
+                expenseCategoryId: expenseCategoryId,
+                createdByUserId: userId,
+                amount: payAmount,
+                paymentMode: request.PaymentMode ?? PaymentMode.Cash,
+                description: $"Stock Purchase - {po.PoNumber} ({supplier.Name})",
+                supplierId: supplier.Id));
         }
 
         _db.PurchaseOrders.Add(po);
@@ -452,23 +500,37 @@ internal sealed class PartyHandlers :
         var supplier = await _db.Suppliers.FirstOrDefaultAsync(s => s.Id == po.SupplierId && s.BusinessId == businessId, ct)
             ?? throw new NotFoundException("SUP_001", "Supplier not found.");
 
+        var unbilledPayable = po.AmountDue;
         po.MarkReceived(request.SupplierInvoiceNo);
-        supplier.AddPayable(po.GrandTotal);
+        supplier.AddPayable(unbilledPayable);
 
         if (request.PaidAmount > 0m)
         {
-            var payAmount = Math.Min(po.GrandTotal, request.PaidAmount);
-            po.ApplyPayment(payAmount);
-            supplier.RecordPayment(payAmount);
-            _db.SupplierPayments.Add(SupplierPayment.Create(
-                businessId,
-                supplier.Id,
-                request.PaymentMode ?? PaymentMode.Cash,
-                payAmount,
-                userId,
-                po.Id,
-                request.PaymentReference,
-                $"Payment on GRN {po.PoNumber}"));
+            var payAmount = Math.Min(po.AmountDue, request.PaidAmount);
+            if (payAmount > 0m)
+            {
+                po.ApplyPayment(payAmount);
+                supplier.RecordPayment(payAmount);
+                _db.SupplierPayments.Add(SupplierPayment.Create(
+                    businessId,
+                    supplier.Id,
+                    request.PaymentMode ?? PaymentMode.Cash,
+                    payAmount,
+                    userId,
+                    po.Id,
+                    request.PaymentReference,
+                    $"Payment on GRN {po.PoNumber}"));
+
+                var expenseCategoryId = await EnsureStockPurchaseCategoryIdAsync(businessId, ct);
+                _db.Expenses.Add(Expense.Create(
+                    businessId: businessId,
+                    expenseCategoryId: expenseCategoryId,
+                    createdByUserId: userId,
+                    amount: payAmount,
+                    paymentMode: request.PaymentMode ?? PaymentMode.Cash,
+                    description: $"Stock Purchase - {po.PoNumber} ({supplier.Name})",
+                    supplierId: supplier.Id));
+            }
         }
 
         var productIds = po.Items.Select(i => i.ProductId).Distinct().ToArray();
@@ -477,11 +539,19 @@ internal sealed class PartyHandlers :
         foreach (var item in po.Items)
         {
             item.SetReceivedQuantity(item.OrderedQty);
-            if (products.TryGetValue(item.ProductId, out var product) && !product.IsService)
+            if (products.TryGetValue(item.ProductId, out var product))
             {
-                var balanceAfter = product.AddStock(item.OrderedQty);
-                _db.StockMovements.Add(StockMovement.Create(
-                    businessId, product.Id, StockMovementType.Purchase, item.OrderedQty, balanceAfter, userId, "PURCHASE_ORDER", po.Id, $"GRN {po.PoNumber}"));
+                if (item.UnitCost > 0m)
+                {
+                    product.UpdatePurchasePrice(item.UnitCost);
+                }
+
+                if (!product.IsService)
+                {
+                    var balanceAfter = product.AddStock(item.OrderedQty);
+                    _db.StockMovements.Add(StockMovement.Create(
+                        businessId, product.Id, StockMovementType.Purchase, item.OrderedQty, balanceAfter, userId, "PURCHASE_ORDER", po.Id, $"GRN {po.PoNumber}"));
+                }
             }
         }
 
@@ -515,8 +585,31 @@ internal sealed class PartyHandlers :
             request.ReferenceNumber,
             request.Notes));
 
+        var expenseCategoryId = await EnsureStockPurchaseCategoryIdAsync(businessId, ct);
+        _db.Expenses.Add(Expense.Create(
+            businessId: businessId,
+            expenseCategoryId: expenseCategoryId,
+            createdByUserId: userId,
+            amount: request.Amount,
+            paymentMode: request.PaymentMode,
+            description: $"Vendor Payment - {supplier.Name}",
+            supplierId: supplier.Id));
+
         await _db.SaveChangesAsync(ct);
         return new SupplierDto(supplier.Id, supplier.Name, supplier.Phone, supplier.Gstin, supplier.PaymentTermsDays, supplier.OutstandingPayable);
+    }
+
+    private async Task<Guid> EnsureStockPurchaseCategoryIdAsync(Guid businessId, CancellationToken ct)
+    {
+        const string categoryName = "Stock Purchase";
+        var existing = await _db.ExpenseCategories
+            .FirstOrDefaultAsync(c => c.BusinessId == businessId && c.Name.ToLower() == categoryName.ToLower(), ct);
+        if (existing is not null)
+            return existing.Id;
+
+        var created = ExpenseCategory.Create(businessId, categoryName, "Inventory and vendor stock purchases");
+        _db.ExpenseCategories.Add(created);
+        return created.Id;
     }
 
     public async Task<Unit> Handle(AttachPoBillDocumentCommand request, CancellationToken ct)

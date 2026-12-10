@@ -1,0 +1,382 @@
+@page "/payments"
+@inject AdminApiClient Api
+@inject AdminAuthState Auth
+@inject NavigationManager Nav
+
+@if (!Auth.IsAuthenticated)
+{
+    <p class="muted">Redirecting to login...</p>
+}
+else
+{
+    <div class="page-header">
+        <div>
+            <h1>Payments &amp; Collections</h1>
+            <p class="muted">Track upcoming subscription receivables, overdue accounts, and collected payments.</p>
+        </div>
+        <button class="btn btn-primary" @onclick="OpenCreateModal">+ Schedule / Record Payment</button>
+    </div>
+
+    @if (!string.IsNullOrEmpty(_bannerError))
+    {
+        <div class="alert alert-error">@_bannerError</div>
+    }
+    @if (!string.IsNullOrEmpty(_bannerSuccess))
+    {
+        <div class="alert alert-success">@_bannerSuccess</div>
+    }
+
+    <div class="stats-grid">
+        <div class="stat-card">
+            <span class="stat-label">Collected This Month</span>
+            <strong class="stat-value text-green">₹@(_dashboard?.CollectedThisMonth.ToString("N0") ?? "0")</strong>
+        </div>
+        <div class="stat-card">
+            <span class="stat-label">Upcoming (Next 30d)</span>
+            <strong class="stat-value text-amber">₹@(_dashboard?.UpcomingNext30Days.ToString("N0") ?? "0")</strong>
+        </div>
+        <div class="stat-card">
+            <span class="stat-label">Overdue Receivables</span>
+            <strong class="stat-value text-red">₹@(_dashboard?.OverdueTotal.ToString("N0") ?? "0")</strong>
+            <span class="muted small">@(_dashboard?.OverdueCount ?? 0) overdue</span>
+        </div>
+        <div class="stat-card">
+            <span class="stat-label">Scheduled Total</span>
+            <strong class="stat-value">@(_dashboard?.TotalScheduledCount ?? 0)</strong>
+        </div>
+    </div>
+
+    <div class="toolbar">
+        <input class="search-input" type="text" @bind="_search" @bind:event="oninput" placeholder="Search by shop code, name, reference, or notes..." />
+        <select @bind="_statusFilter">
+            <option value="">All Statuses</option>
+            <option value="@SubscriptionPaymentStatus.Scheduled">Upcoming / Scheduled</option>
+            <option value="@SubscriptionPaymentStatus.Overdue">Overdue</option>
+            <option value="@SubscriptionPaymentStatus.Paid">Paid</option>
+            <option value="@SubscriptionPaymentStatus.Cancelled">Cancelled</option>
+        </select>
+        <button class="btn btn-secondary" @onclick="LoadAsync">Refresh</button>
+    </div>
+
+    <div class="card table-card">
+        <table>
+            <thead>
+                <tr>
+                    <th>Shop</th>
+                    <th>Due Date</th>
+                    <th>Amount</th>
+                    <th>Status</th>
+                    <th>Paid On</th>
+                    <th>Mode / Reference</th>
+                    <th>Notes</th>
+                    <th>Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var p in FilteredItems)
+                {
+                    <tr>
+                        <td>
+                            <code>@p.ShopCode</code> <strong>@p.ShopName</strong>
+                            @if (!string.IsNullOrWhiteSpace(p.BranchLabel))
+                            {
+                                <div class="muted small">@p.BranchLabel</div>
+                            }
+                        </td>
+                        <td>@p.DueDate.ToString("dd MMM yyyy")</td>
+                        <td><strong>₹@p.Amount.ToString("N2")</strong></td>
+                        <td><span class="badge badge-@p.Status.ToString().ToLowerInvariant()">@p.Status</span></td>
+                        <td>@(p.PaidAt?.ToString("dd MMM yyyy") ?? "—")</td>
+                        <td>@(p.PaymentMode?.ToString() ?? "—") @(string.IsNullOrWhiteSpace(p.ReferenceNumber) ? "" : $"· {p.ReferenceNumber}")</td>
+                        <td class="muted small">@(p.Notes ?? "—")</td>
+                        <td class="actions-cell">
+                            @if (p.Status is SubscriptionPaymentStatus.Scheduled or SubscriptionPaymentStatus.Overdue)
+                            {
+                                <button class="btn btn-sm btn-primary" @onclick="() => OpenCollectModal(p)">Collect</button>
+                                <button class="btn btn-sm btn-danger" @onclick="() => CancelAsync(p)">Cancel</button>
+                            }
+                        </td>
+                    </tr>
+                }
+                @if (!FilteredItems.Any())
+                {
+                    <tr><td colspan="8" class="empty-row">No payments match your filter.</td></tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+@if (_showCreateModal)
+{
+    <div class="modal-backdrop">
+        <div class="modal modal-sm card">
+            <div class="modal-header">
+                <h2>Schedule / Record Payment</h2>
+                <button class="btn btn-ghost" @onclick="() => _showCreateModal = false">✕</button>
+            </div>
+            <div class="form-group">
+                <label>Shop *</label>
+                <select @bind="_newBusinessId">
+                    <option value="@Guid.Empty">-- Select Shop --</option>
+                    @foreach (var s in _shops)
+                    {
+                        <option value="@s.Id">@s.ShopCode — @s.Name @(string.IsNullOrWhiteSpace(s.BranchLabel) ? "" : $"({s.BranchLabel})")</option>
+                    }
+                </select>
+            </div>
+            <div class="form-group">
+                <label>Amount (₹) *</label>
+                <input type="number" step="0.01" @bind="_newAmount" />
+            </div>
+            <div class="form-group">
+                <label>Due Date *</label>
+                <input type="date" @bind="_newDueDate" />
+            </div>
+            <label class="checkbox-inline">
+                <input type="checkbox" @bind="_newMarkPaid" />
+                Already Paid (record collection now)
+            </label>
+            @if (_newMarkPaid)
+            {
+                <div class="form-group">
+                    <label>Payment Mode</label>
+                    <select @bind="_newPaymentMode">
+                        <option value="@PaymentMode.Upi">UPI</option>
+                        <option value="@PaymentMode.BankTransfer">Bank Transfer</option>
+                        <option value="@PaymentMode.Cash">Cash</option>
+                        <option value="@PaymentMode.Card">Card</option>
+                        <option value="@PaymentMode.Cheque">Cheque</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label>Reference / UTR</label>
+                    <input @bind="_newReference" placeholder="UTR / Txn ID" />
+                </div>
+                <label class="checkbox-inline">
+                    <input type="checkbox" @bind="_newExtendSub" />
+                    Auto-extend shop subscription expiry
+                </label>
+                <label class="checkbox-inline">
+                    <input type="checkbox" @bind="_newScheduleNext" />
+                    Auto-schedule next billing cycle
+                </label>
+            }
+            <div class="form-group">
+                <label>Notes</label>
+                <input @bind="_newNotes" placeholder="Optional note" />
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-secondary" @onclick="() => _showCreateModal = false">Cancel</button>
+                <button class="btn btn-primary" disabled="@_busy" @onclick="CreatePaymentAsync">Save</button>
+            </div>
+        </div>
+    </div>
+}
+
+@if (_collectTarget is not null)
+{
+    <div class="modal-backdrop">
+        <div class="modal modal-sm card">
+            <div class="modal-header">
+                <h2>Collect Payment — @_collectTarget.ShopCode</h2>
+                <button class="btn btn-ghost" @onclick="() => _collectTarget = null">✕</button>
+            </div>
+            <p class="muted" style="margin-bottom: 12px;">Amount: <strong>₹@_collectTarget.Amount.ToString("N2")</strong> (Due @_collectTarget.DueDate.ToString("dd MMM yyyy"))</p>
+            <div class="form-group">
+                <label>Payment Mode</label>
+                <select @bind="_collectMode">
+                    <option value="@PaymentMode.Upi">UPI</option>
+                    <option value="@PaymentMode.BankTransfer">Bank Transfer</option>
+                    <option value="@PaymentMode.Cash">Cash</option>
+                    <option value="@PaymentMode.Card">Card</option>
+                    <option value="@PaymentMode.Cheque">Cheque</option>
+                </select>
+            </div>
+            <div class="form-group">
+                <label>Reference / UTR</label>
+                <input @bind="_collectReference" placeholder="UTR / Txn ID" />
+            </div>
+            <label class="checkbox-inline">
+                <input type="checkbox" @bind="_collectExtend" />
+                Auto-extend subscription expiry by billing cycle
+            </label>
+            <div class="form-group">
+                <label>Or Override New Expiry Date (optional)</label>
+                <input type="date" @bind="_collectOverrideExpiry" />
+            </div>
+            <label class="checkbox-inline">
+                <input type="checkbox" @bind="_collectScheduleNext" />
+                Auto-schedule next recurring payment
+            </label>
+            <div class="form-group">
+                <label>Notes</label>
+                <input @bind="_collectNotes" />
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-secondary" @onclick="() => _collectTarget = null">Cancel</button>
+                <button class="btn btn-primary" disabled="@_busy" @onclick="CollectAsync">Mark Paid</button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private SubscriptionPaymentsDashboardDto? _dashboard;
+    private List<ShopSummaryDto> _shops = [];
+    private string _search = string.Empty;
+    private SubscriptionPaymentStatus? _statusFilter;
+    private string? _bannerError;
+    private string? _bannerSuccess;
+    private bool _busy;
+
+    private bool _showCreateModal;
+    private Guid _newBusinessId;
+    private decimal _newAmount = 999m;
+    private DateTime _newDueDate = DateTime.UtcNow.Date;
+    private bool _newMarkPaid;
+    private PaymentMode _newPaymentMode = PaymentMode.Upi;
+    private string? _newReference;
+    private bool _newExtendSub = true;
+    private bool _newScheduleNext = true;
+    private string? _newNotes;
+
+    private SubscriptionPaymentDto? _collectTarget;
+    private PaymentMode _collectMode = PaymentMode.Upi;
+    private string? _collectReference;
+    private bool _collectExtend = true;
+    private DateTime? _collectOverrideExpiry;
+    private bool _collectScheduleNext = true;
+    private string? _collectNotes;
+
+    private IEnumerable<SubscriptionPaymentDto> FilteredItems => (_dashboard?.Items ?? []).Where(p =>
+        (!_statusFilter.HasValue || p.Status == _statusFilter.Value) &&
+        (string.IsNullOrWhiteSpace(_search) ||
+         p.ShopCode.Contains(_search, StringComparison.OrdinalIgnoreCase) ||
+         p.ShopName.Contains(_search, StringComparison.OrdinalIgnoreCase) ||
+         (p.ReferenceNumber?.Contains(_search, StringComparison.OrdinalIgnoreCase) ?? false) ||
+         (p.Notes?.Contains(_search, StringComparison.OrdinalIgnoreCase) ?? false)));
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!Auth.IsAuthenticated)
+        {
+            Nav.NavigateTo("/login");
+            return;
+        }
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _bannerError = null;
+        try
+        {
+            _dashboard = await Api.GetPaymentsAsync();
+            _shops = (await Api.GetShopsAsync()).ToList();
+        }
+        catch (Exception ex)
+        {
+            _bannerError = ex.Message;
+        }
+    }
+
+    private void OpenCreateModal()
+    {
+        _bannerError = null;
+        _newBusinessId = Guid.Empty;
+        _newAmount = 999m;
+        _newDueDate = DateTime.UtcNow.Date;
+        _newMarkPaid = false;
+        _newReference = null;
+        _newNotes = null;
+        _showCreateModal = true;
+    }
+
+    private async Task CreatePaymentAsync()
+    {
+        if (_newBusinessId == Guid.Empty)
+        {
+            _bannerError = "Please select a shop.";
+            return;
+        }
+
+        _busy = true;
+        _bannerError = null;
+        try
+        {
+            var due = new DateTimeOffset(DateTime.SpecifyKind(_newDueDate, DateTimeKind.Utc));
+            await Api.CreatePaymentAsync(new CreateSubscriptionPaymentCommand(
+                _newBusinessId, _newAmount, due, _newMarkPaid,
+                _newMarkPaid ? _newPaymentMode : null, _newReference,
+                _newMarkPaid ? DateTimeOffset.UtcNow : null,
+                _newExtendSub, null, _newScheduleNext, _newNotes));
+
+            _showCreateModal = false;
+            _bannerSuccess = _newMarkPaid ? "Payment recorded." : "Payment scheduled.";
+            await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            _bannerError = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void OpenCollectModal(SubscriptionPaymentDto payment)
+    {
+        _collectTarget = payment;
+        _collectMode = PaymentMode.Upi;
+        _collectReference = null;
+        _collectExtend = true;
+        _collectOverrideExpiry = null;
+        _collectScheduleNext = true;
+        _collectNotes = null;
+    }
+
+    private async Task CollectAsync()
+    {
+        if (_collectTarget is null) return;
+        _busy = true;
+        _bannerError = null;
+        try
+        {
+            DateTimeOffset? overrideExpiry = _collectOverrideExpiry.HasValue
+                ? new DateTimeOffset(DateTime.SpecifyKind(_collectOverrideExpiry.Value, DateTimeKind.Utc))
+                : null;
+
+            await Api.CollectPaymentAsync(_collectTarget.Id, new CollectSubscriptionPaymentBody(
+                _collectMode, _collectReference, DateTimeOffset.UtcNow,
+                _collectExtend, overrideExpiry, _collectScheduleNext, _collectNotes));
+
+            _bannerSuccess = $"Collected ₹{_collectTarget.Amount:N2} from {_collectTarget.ShopCode}.";
+            _collectTarget = null;
+            await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            _bannerError = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task CancelAsync(SubscriptionPaymentDto payment)
+    {
+        try
+        {
+            await Api.CancelPaymentAsync(payment.Id, "Cancelled by SuperAdmin");
+            _bannerSuccess = $"Cancelled scheduled payment for {payment.ShopCode}.";
+            await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            _bannerError = ex.Message;
+        }
+    }
+}

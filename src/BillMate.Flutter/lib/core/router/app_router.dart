@@ -143,7 +143,8 @@ final routerProvider = Provider<GoRouter>((ref) {
   );
 });
 
-/// Keeps visited tabs alive while cross-fading & subtly sliding between them.
+/// Keeps visited tabs alive via IndexedStack (zero overlap) and smoothly
+/// fades/slides the active tab in on switch.
 class _SmoothTabContainer extends StatelessWidget {
   final int currentIndex;
   final List<Widget> children;
@@ -155,45 +156,21 @@ class _SmoothTabContainer extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        for (int i = 0; i < children.length; i++)
-          _TabBranchLayer(
-            active: i == currentIndex,
-            child: children[i],
-          ),
-      ],
-    );
-  }
-}
-
-class _TabBranchLayer extends StatelessWidget {
-  final bool active;
-  final Widget child;
-
-  const _TabBranchLayer({
-    required this.active,
-    required this.child,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return IgnorePointer(
-      ignoring: !active,
-      child: TickerMode(
-        enabled: active,
-        child: AnimatedOpacity(
-          opacity: active ? 1.0 : 0.0,
-          duration: const Duration(milliseconds: 220),
-          curve: Curves.easeOutCubic,
-          child: AnimatedSlide(
-            offset: active ? Offset.zero : const Offset(0, 0.012),
-            duration: const Duration(milliseconds: 220),
-            curve: Curves.easeOutCubic,
-            child: child,
-          ),
+    return TweenAnimationBuilder<double>(
+      key: ValueKey(currentIndex),
+      tween: Tween(begin: 0.0, end: 1.0),
+      duration: const Duration(milliseconds: 160),
+      curve: Curves.easeOutCubic,
+      builder: (_, value, child) => Opacity(
+        opacity: 0.25 + (0.75 * value),
+        child: Transform.translate(
+          offset: Offset(0, 6 * (1 - value)),
+          child: child,
         ),
+      ),
+      child: IndexedStack(
+        index: currentIndex,
+        children: children,
       ),
     );
   }

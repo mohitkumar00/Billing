@@ -34,6 +34,7 @@ class _ReportsPageState extends ConsumerState<ReportsPage> {
   List<dynamic> _expenses = const [];
   List<dynamic> _categorySales = const [];
   List<dynamic> _deadStock = const [];
+  Map<String, dynamic> _profitLoss = const {};
 
   (DateTime, DateTime) _resolveRange() {
     final now = DateTime.now();
@@ -116,6 +117,8 @@ class _ReportsPageState extends ConsumerState<ReportsPage> {
           _categorySales = await api.getCategorySales(from, to);
         case 5:
           _deadStock = await api.getDeadStock(days: 60);
+        case 6:
+          _profitLoss = await api.getProfitAndLoss(from, to);
       }
       if (mounted) setState(() => _loading = false);
     } catch (e) {
@@ -309,6 +312,7 @@ class _ReportsPageState extends ConsumerState<ReportsPage> {
       (l10n.tr('rep_expenses'), Icons.money_off_rounded),
       (l10n.tr('rep_categories'), Icons.category_outlined),
       (l10n.tr('rep_dead_stock'), Icons.hourglass_bottom_rounded),
+      ('Profit & Loss', Icons.trending_up_rounded),
     ];
 
     final bm = context.bm;
@@ -461,9 +465,132 @@ class _ReportsPageState extends ConsumerState<ReportsPage> {
               ),
           ],
         ),
-      4 => _buildSimpleList(_categorySales, 'No category sales yet', 'categoryName', 'totalSales'),
-      _ => _buildSimpleList(_deadStock, 'No slow/dead stock items found', 'productName', 'currentStock'),
+      4 => _buildSimpleList(_categorySales, 'No category sales yet', 'categoryName', 'grossSales'),
+      5 => _buildSimpleList(_deadStock, 'No slow/dead stock items found', 'name', 'stockValue'),
+      _ => _buildProfitAndLoss(),
     };
+  }
+
+  Widget _buildProfitAndLoss() {
+    if (_profitLoss.isEmpty) {
+      return const EmptyStateView(
+        icon: Icons.trending_up_rounded,
+        title: 'No profit data yet',
+        subtitle: 'Create bills and record purchases or expenses to see your Profit & Loss summary.',
+      );
+    }
+
+    final invoiceCount = (_profitLoss['invoiceCount'] as num?)?.toInt() ?? 0;
+    final grossSales = (_profitLoss['grossSales'] as num?)?.toDouble() ?? 0;
+    final cogs = (_profitLoss['costOfGoodsSold'] as num?)?.toDouble() ?? 0;
+    final itemMarginProfit = (_profitLoss['itemMarginProfit'] as num?)?.toDouble() ?? 0;
+    final itemMarginPct = (_profitLoss['itemMarginPercent'] as num?)?.toDouble() ?? 0;
+    final stockPurchases = (_profitLoss['stockPurchaseExpenses'] as num?)?.toDouble() ?? 0;
+    final operatingExpenses = (_profitLoss['operatingExpenses'] as num?)?.toDouble() ?? 0;
+    final totalExpenses = (_profitLoss['totalExpenses'] as num?)?.toDouble() ?? 0;
+    final netCashProfit = (_profitLoss['netCashProfit'] as num?)?.toDouble() ?? 0;
+    final breakdown = (_profitLoss['expenseBreakdown'] as List<dynamic>?) ?? const [];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Wrap(
+          spacing: 12,
+          runSpacing: 12,
+          children: [
+            _MiniMetric(
+              'Net Shop Profit (Cash)',
+              formatInr(netCashProfit),
+              netCashProfit >= 0 ? DesignTokens.success : DesignTokens.danger,
+            ),
+            _MiniMetric(
+              'Item Margin (${itemMarginPct.toStringAsFixed(1)}%)',
+              formatInr(itemMarginProfit),
+              itemMarginProfit >= 0 ? DesignTokens.brandPrimaryDefault : DesignTokens.danger,
+            ),
+            _MiniMetric('Total Sales ($invoiceCount bills)', formatInr(grossSales), DesignTokens.info),
+            _MiniMetric('Purchase Cost (COGS)', formatInr(cogs), DesignTokens.warning),
+            _MiniMetric('Total Expenses', formatInr(totalExpenses), DesignTokens.danger),
+          ],
+        ),
+        const SizedBox(height: 16),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Profit & Expense Breakdown', style: Theme.of(context).textTheme.titleSmall),
+                const SizedBox(height: 8),
+                ListTile(
+                  dense: true,
+                  title: const Text('Selling Revenue (Total Sales)'),
+                  trailing: Text(formatInr(grossSales), style: tabularMoneyStyle),
+                ),
+                ListTile(
+                  dense: true,
+                  title: const Text('Item Purchase Cost (COGS)'),
+                  trailing: Text('-${formatInr(cogs)}', style: tabularMoneyStyle.copyWith(color: DesignTokens.warning)),
+                ),
+                ListTile(
+                  dense: true,
+                  title: const Text('Estimated Item-Margin Profit', style: TextStyle(fontWeight: FontWeight.w700)),
+                  trailing: Text(
+                    formatInr(itemMarginProfit),
+                    style: tabularMoneyStyle.copyWith(
+                      fontWeight: FontWeight.w700,
+                      color: itemMarginProfit >= 0 ? DesignTokens.success : DesignTokens.danger,
+                    ),
+                  ),
+                ),
+                const Divider(),
+                ListTile(
+                  dense: true,
+                  title: const Text('Vendor Stock Purchases (Paid)'),
+                  trailing: Text('-${formatInr(stockPurchases)}', style: tabularMoneyStyle.copyWith(color: DesignTokens.danger)),
+                ),
+                ListTile(
+                  dense: true,
+                  title: const Text('Shop Operating Expenses'),
+                  trailing: Text('-${formatInr(operatingExpenses)}', style: tabularMoneyStyle.copyWith(color: DesignTokens.danger)),
+                ),
+                ListTile(
+                  dense: true,
+                  title: const Text('Net Shop Profit (Sales − All Expenses)', style: TextStyle(fontWeight: FontWeight.w700)),
+                  trailing: Text(
+                    formatInr(netCashProfit),
+                    style: tabularMoneyStyle.copyWith(
+                      fontWeight: FontWeight.w700,
+                      color: netCashProfit >= 0 ? DesignTokens.success : DesignTokens.danger,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        if (breakdown.isNotEmpty) ...[
+          const SizedBox(height: 14),
+          Card(
+            child: ListView.separated(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              itemCount: breakdown.length,
+              separatorBuilder: (_, __) => const Divider(height: 1),
+              itemBuilder: (_, i) {
+                final b = breakdown[i] as Map<String, dynamic>;
+                final amt = (b['amount'] as num?)?.toDouble() ?? 0;
+                final cnt = (b['count'] as num?)?.toInt() ?? 0;
+                return ListTile(
+                  title: Text('${b['categoryName'] ?? 'Expense'} ($cnt entries)', style: const TextStyle(fontWeight: FontWeight.w600)),
+                  trailing: Text('-${formatInr(amt)}', style: tabularMoneyStyle.copyWith(color: DesignTokens.danger)),
+                );
+              },
+            ),
+          ),
+        ],
+      ],
+    );
   }
 
   Widget _buildDayBook() {

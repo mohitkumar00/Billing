@@ -2,6 +2,7 @@ using BillMate.Application;
 using BillMate.Application.Common.Exceptions;
 using BillMate.Application.Common.Interfaces;
 using BillMate.Application.Features.Auth;
+using BillMate.Application.Features.Expenses;
 using BillMate.Application.Features.Invoices;
 using BillMate.Application.Features.Parties;
 using BillMate.Application.Features.Products;
@@ -431,6 +432,83 @@ public sealed class InvoiceAndReportApplicationTests : IAsyncLifetime
             [new InvoicePaymentInput(PaymentMode.Cash, 200m)]));
         await Assert.ThrowsAsync<DomainException>(() =>
             sender.Send(new UpdateInvoiceCommand(paidInv.Id, [new CreateInvoiceLineInput(prod.Id, 1m)])));
+    }
+
+    [Fact]
+    public async Task PurchaseOrderReceive_UpdatesPurchasePrice_CreatesExpense_AndProfitAndLossWorks()
+    {
+        using var scope = _provider.CreateScope();
+        var sender = scope.ServiceProvider.GetRequiredService<ISender>();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+
+        var slabId = (await db.TaxSlabs.FirstAsync(t => t.TotalRate == 0m)).Id;
+        var supplier = await sender.Send(new CreateSupplierCommand("Electronics Vendor", "9876500099"));
+        var prod = await sender.Send(new CreateProductCommand(slabId, "TV-43", "Smart TV 43", 1000m, PurchasePrice: 0m, OpeningStock: 0m));
+
+        var poId = await sender.Send(new CreatePurchaseOrderCommand(
+            supplier.Id,
+            [new PoLineInput(prod.Id, 2m, 700m, 0m)]));
+
+        await sender.Send(new ReceivePurchaseOrderCommand(poId, "V-101", PaymentMode.Cash, 1000m));
+
+        var updatedProduct = await db.Products.AsNoTracking().FirstAsync(p => p.Id == prod.Id);
+        Assert.Equal(700m, updatedProduct.PurchasePrice);
+        Assert.Equal(2m, updatedProduct.CurrentStock);
+
+        var expenses = await sender.Send(new GetExpensesQuery());
+        Assert.Contains(expenses, e => e.CategoryName == "Stock Purchase" && e.Amount == 1000m);
+
+        var customer = await sender.Send(new CreateCustomerCommand("Ramesh", "9876511122"));
+        var inv = await sender.Send(new CreateInvoiceCommand(
+            Guid.NewGuid(),
+            [new CreateInvoiceLineInput(prod.Id, 1m, 1000m, DiscountAmount: 100m)],
+            [new InvoicePaymentInput(PaymentMode.Cash, 400m)],
+            CustomerId: customer.Id));
+
+        Assert.Equal(900m, inv.GrandTotal);
+        Assert.Equal(400m, inv.AmountPaid);
+        Assert.Equal(500m, inv.AmountDue);
+
+        var customers = await sender.Send(new SearchCustomersQuery("9876511122"));
+        var ramesh = Assert.Single(customers);
+        Assert.Equal(500m, ramesh.OutstandingBalance);
+
+        var pnl = await sender.Send(new GetProfitAndLossQuery(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1)));
+        Assert.True(pnl.GrossSales >= 900m);
+        Assert.True(pnl.CostOfGoodsSold >= 700m);
+        Assert.True(pnl.StockPurchaseExpenses >= 1000m);
+    }
+
+    [Fact]
+    public async Task CreatePurchaseOrder_WithPartialPayment_UpdatesVendorPayable_AndUpdateProductChangesPrices()
+    {
+        using var scope = _provider.CreateScope();
+        var sender = scope.ServiceProvider.GetRequiredService<ISender>();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+
+        var slabId = (await db.TaxSlabs.FirstAsync(t => t.TotalRate == 0m)).Id;
+        var supplier = await sender.Send(new CreateSupplierCommand("Partial Pay Vendor", "9876500088"));
+        var prod = await sender.Send(new CreateProductCommand(slabId, "LED-32", "LED TV 32", 15000m, PurchasePrice: 12000m));
+
+        var poId = await sender.Send(new CreatePurchaseOrderCommand(
+            supplier.Id,
+            [new PoLineInput(prod.Id, 1m, 12000m, 0m)],
+            PaidAmount: 4000m,
+            PaymentMode: PaymentMode.Upi));
+
+        var vendors = await sender.Send(new GetSuppliersQuery("9876500088"));
+        var vendor = Assert.Single(vendors);
+        Assert.Equal(8000m, vendor.OutstandingPayable);
+
+        var updated = await sender.Send(new UpdateProductCommand(
+            prod.Id,
+            slabId,
+            "LED-32",
+            "LED TV 32 Pro",
+            16500m,
+            PurchasePrice: 12500m));
+        Assert.Equal(16500m, updated.SellingPrice);
+        Assert.Equal(12500m, updated.PurchasePrice);
     }
 
     private sealed class TestCurrentUserService : ICurrentUserService, ITenantContext

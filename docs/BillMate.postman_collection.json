@@ -1,0 +1,1260 @@
+{
+  "info": {
+    "_postman_id": "7f3b5c4a-9e21-4d8a-8c3b-1a2b3c4d5e6f",
+    "name": "BillMate API v1",
+    "description": "Complete API collection for BillMate (Health, Auth, SuperAdmin, Categories, Products, Invoices, Customers, Suppliers, Purchase Orders, Reports, Expenses, and Offline Sync).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:5051", "type": "string" },
+    { "key": "tenantToken", "value": "", "type": "string" },
+    { "key": "refreshToken", "value": "", "type": "string" },
+    { "key": "superAdminToken", "value": "", "type": "string" },
+    { "key": "businessId", "value": "00000000-0000-0000-0000-000000000000", "type": "string" },
+    { "key": "userId", "value": "00000000-0000-0000-0000-000000000000", "type": "string" },
+    { "key": "categoryId", "value": "00000000-0000-0000-0000-000000000000", "type": "string" },
+    { "key": "productId", "value": "00000000-0000-0000-0000-000000000000", "type": "string" },
+    { "key": "taxSlabId", "value": "00000000-0000-0000-0000-000000000000", "type": "string" },
+    { "key": "invoiceId", "value": "00000000-0000-0000-0000-000000000000", "type": "string" },
+    { "key": "customerId", "value": "00000000-0000-0000-0000-000000000000", "type": "string" },
+    { "key": "supplierId", "value": "00000000-0000-0000-0000-000000000000", "type": "string" },
+    { "key": "poId", "value": "00000000-0000-0000-0000-000000000000", "type": "string" },
+    { "key": "paymentId", "value": "00000000-0000-0000-0000-000000000000", "type": "string" },
+    { "key": "expenseCategoryId", "value": "00000000-0000-0000-0000-000000000000", "type": "string" },
+    { "key": "deviceId", "value": "00000000-0000-0000-0000-000000000001", "type": "string" }
+  ],
+  "item": [
+    {
+      "name": "Health",
+      "item": [
+        {
+          "name": "Health Check",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/health",
+              "host": ["{{baseUrl}}"],
+              "path": ["health"]
+            }
+          }
+        },
+        {
+          "name": "Health Ping",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/health/ping",
+              "host": ["{{baseUrl}}"],
+              "path": ["health", "ping"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Auth",
+      "item": [
+        {
+          "name": "Login (Email & Password)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  const data = pm.response.json();",
+                  "  if (data.accessToken) pm.collectionVariables.set('tenantToken', data.accessToken);",
+                  "  if (data.refreshToken) pm.collectionVariables.set('refreshToken', data.refreshToken);",
+                  "  if (data.businessId) pm.collectionVariables.set('businessId', data.businessId);",
+                  "  if (data.userId) pm.collectionVariables.set('userId', data.userId);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"owner@example.com\",\n  \"password\": \"Password@123\",\n  \"deviceId\": null,\n  \"shopCode\": null\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/login",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "auth", "login"]
+            }
+          }
+        },
+        {
+          "name": "Login (PIN)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  const data = pm.response.json();",
+                  "  if (data.accessToken) pm.collectionVariables.set('tenantToken', data.accessToken);",
+                  "  if (data.refreshToken) pm.collectionVariables.set('refreshToken', data.refreshToken);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"userId\": \"{{userId}}\",\n  \"pin\": \"1234\",\n  \"deviceId\": null,\n  \"businessId\": \"{{businessId}}\",\n  \"shopCode\": null\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/login/pin",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "auth", "login", "pin"]
+            }
+          }
+        },
+        {
+          "name": "Refresh Token",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  const data = pm.response.json();",
+                  "  if (data.accessToken) pm.collectionVariables.set('tenantToken', data.accessToken);",
+                  "  if (data.refreshToken) pm.collectionVariables.set('refreshToken', data.refreshToken);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refreshToken\": \"{{refreshToken}}\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/refresh",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "auth", "refresh"]
+            }
+          }
+        },
+        {
+          "name": "Logout",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refreshToken\": \"{{refreshToken}}\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/logout",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "auth", "logout"]
+            }
+          }
+        },
+        {
+          "name": "SuperAdmin Login",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  const data = pm.response.json();",
+                  "  if (data.accessToken) pm.collectionVariables.set('superAdminToken', data.accessToken);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"superadmin@billmate.in\",\n  \"password\": \"SuperAdmin@123\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/superadmin/login",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "auth", "superadmin", "login"]
+            }
+          }
+        },
+        {
+          "name": "Get Shop Users",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{tenantToken}}", "type": "string" }]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/users",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "auth", "users"]
+            }
+          }
+        },
+        {
+          "name": "Create Staff User",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{tenantToken}}", "type": "string" }]
+            },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"fullName\": \"Cashier One\",\n  \"email\": \"cashier1@example.com\",\n  \"roleName\": \"Cashier\",\n  \"pin\": \"5678\",\n  \"phone\": \"9876543210\",\n  \"password\": null\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/users",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "auth", "users"]
+            }
+          }
+        },
+        {
+          "name": "Update Staff User",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{tenantToken}}", "type": "string" }]
+            },
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"fullName\": \"Cashier One Updated\",\n  \"roleName\": \"Manager\",\n  \"isActive\": true,\n  \"pin\": \"4321\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/users/{{userId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "auth", "users", "{{userId}}"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "SuperAdmin",
+      "auth": {
+        "type": "bearer",
+        "bearer": [{ "key": "token", "value": "{{superAdminToken}}", "type": "string" }]
+      },
+      "item": [
+        {
+          "name": "List Shops",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/superadmin/shops",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "superadmin", "shops"],
+              "query": [
+                { "key": "search", "value": "", "disabled": true },
+                { "key": "status", "value": "Active", "disabled": true },
+                { "key": "expiringWithinDays", "value": "14", "disabled": true }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Get Shop Detail",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/superadmin/shops/{{businessId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "superadmin", "shops", "{{businessId}}"]
+            }
+          }
+        },
+        {
+          "name": "Onboard Shop",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"shopName\": \"Acme Retail\",\n  \"shopCode\": \"ACME01\",\n  \"addressLine1\": \"123 MG Road\",\n  \"city\": \"Bengaluru\",\n  \"state\": \"Karnataka\",\n  \"stateCode\": \"29\",\n  \"pincode\": \"560001\",\n  \"phone\": \"9876543210\",\n  \"adminFullName\": \"Shop Owner\",\n  \"adminEmail\": \"owner@acme.in\",\n  \"adminPassword\": \"Owner@123\",\n  \"adminPin\": \"1234\",\n  \"gstin\": \"29ABCDE1234F1Z5\",\n  \"isComposition\": false,\n  \"businessType\": \"Retail\",\n  \"invoicePrefix\": \"INV\",\n  \"status\": \"Active\",\n  \"subscriptionExpiresAt\": null,\n  \"parentBusinessId\": null,\n  \"branchLabel\": null,\n  \"planName\": \"Pro\",\n  \"billingCycle\": \"Monthly\",\n  \"subscriptionAmount\": 999.0,\n  \"nextBillingDate\": null\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/superadmin/shops",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "superadmin", "shops"]
+            }
+          }
+        },
+        {
+          "name": "Update Shop Profile",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Acme Retail Updated\",\n  \"addressLine1\": \"123 MG Road\",\n  \"city\": \"Bengaluru\",\n  \"state\": \"Karnataka\",\n  \"stateCode\": \"29\",\n  \"pincode\": \"560001\",\n  \"phone\": \"9876543210\",\n  \"gstin\": \"29ABCDE1234F1Z5\",\n  \"isComposition\": false,\n  \"businessType\": \"Retail\",\n  \"invoicePrefix\": \"INV\",\n  \"branchLabel\": \"Main Branch\",\n  \"planName\": \"Pro\",\n  \"billingCycle\": \"Monthly\",\n  \"subscriptionAmount\": 999.0,\n  \"nextBillingDate\": null\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/superadmin/shops/{{businessId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "superadmin", "shops", "{{businessId}}"]
+            }
+          }
+        },
+        {
+          "name": "Update Shop Status",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"Active\",\n  \"subscriptionExpiresAt\": \"2027-01-01T00:00:00Z\",\n  \"applyToBranches\": false\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/superadmin/shops/{{businessId}}/status",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "superadmin", "shops", "{{businessId}}", "status"]
+            }
+          }
+        },
+        {
+          "name": "Reset Shop Admin Credentials",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"newPassword\": \"NewOwner@123\",\n  \"newPin\": \"1234\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/superadmin/shops/{{businessId}}/reset-admin",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "superadmin", "shops", "{{businessId}}", "reset-admin"]
+            }
+          }
+        },
+        {
+          "name": "Toggle Shop User Active",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"isActive\": true\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/superadmin/shops/{{businessId}}/users/{{userId}}/toggle-active",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "superadmin", "shops", "{{businessId}}", "users", "{{userId}}", "toggle-active"]
+            }
+          }
+        },
+        {
+          "name": "Get Audit Logs",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/superadmin/audit-logs?limit=100",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "superadmin", "audit-logs"],
+              "query": [
+                { "key": "businessId", "value": "{{businessId}}", "disabled": true },
+                { "key": "search", "value": "", "disabled": true },
+                { "key": "limit", "value": "100" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Get Subscription Payments",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/superadmin/payments",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "superadmin", "payments"],
+              "query": [
+                { "key": "businessId", "value": "{{businessId}}", "disabled": true },
+                { "key": "status", "value": "Scheduled", "disabled": true },
+                { "key": "search", "value": "", "disabled": true }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Create Subscription Payment",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"businessId\": \"{{businessId}}\",\n  \"amount\": 999.0,\n  \"dueDate\": \"2026-12-31T00:00:00Z\",\n  \"markAsPaid\": false,\n  \"paymentMode\": null,\n  \"referenceNumber\": null,\n  \"paidAt\": null,\n  \"extendSubscription\": true,\n  \"newSubscriptionExpiresAt\": null,\n  \"scheduleNextCycle\": true,\n  \"notes\": \"Monthly plan\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/superadmin/payments",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "superadmin", "payments"]
+            }
+          }
+        },
+        {
+          "name": "Collect Subscription Payment",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"paymentMode\": \"Upi\",\n  \"referenceNumber\": \"UTR123456\",\n  \"paidAt\": null,\n  \"extendSubscription\": true,\n  \"newSubscriptionExpiresAt\": null,\n  \"scheduleNextCycle\": true,\n  \"notes\": \"Paid via UPI\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/superadmin/payments/{{paymentId}}/collect",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "superadmin", "payments", "{{paymentId}}", "collect"]
+            }
+          }
+        },
+        {
+          "name": "Cancel Subscription Payment",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/superadmin/payments/{{paymentId}}?notes=Cancelled",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "superadmin", "payments", "{{paymentId}}"],
+              "query": [{ "key": "notes", "value": "Cancelled" }]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Categories",
+      "auth": {
+        "type": "bearer",
+        "bearer": [{ "key": "token", "value": "{{tenantToken}}", "type": "string" }]
+      },
+      "item": [
+        {
+          "name": "Get Categories",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/categories",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "categories"]
+            }
+          }
+        },
+        {
+          "name": "Create Category",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Beverages\",\n  \"parentId\": null,\n  \"sortOrder\": 1\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/categories",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "categories"]
+            }
+          }
+        },
+        {
+          "name": "Update Category",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Cold Beverages\",\n  \"parentId\": null,\n  \"sortOrder\": 1\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/categories/{{categoryId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "categories", "{{categoryId}}"]
+            }
+          }
+        },
+        {
+          "name": "Delete Category",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/categories/{{categoryId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "categories", "{{categoryId}}"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Products",
+      "auth": {
+        "type": "bearer",
+        "bearer": [{ "key": "token", "value": "{{tenantToken}}", "type": "string" }]
+      },
+      "item": [
+        {
+          "name": "Get Tax Slabs",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/products/tax-slabs",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "products", "tax-slabs"]
+            }
+          }
+        },
+        {
+          "name": "Search Products",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/products/search?limit=50",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "products", "search"],
+              "query": [
+                { "key": "q", "value": "", "disabled": true },
+                { "key": "limit", "value": "50" },
+                { "key": "categoryId", "value": "{{categoryId}}", "disabled": true }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Get Low Stock Products",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/products/low-stock",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "products", "low-stock"]
+            }
+          }
+        },
+        {
+          "name": "Create Product",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"taxSlabId\": \"{{taxSlabId}}\",\n  \"sku\": \"SKU-001\",\n  \"name\": \"Mineral Water 1L\",\n  \"sellingPrice\": 20.0,\n  \"purchasePrice\": 12.0,\n  \"mrp\": 20.0,\n  \"openingStock\": 100,\n  \"lowStockThreshold\": 10,\n  \"unit\": \"PCS\",\n  \"barcode\": \"8901234567890\",\n  \"hsnSacCode\": \"2201\",\n  \"isService\": false,\n  \"isTaxInclusive\": true,\n  \"imagePath\": null,\n  \"categoryId\": null\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/products",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "products"]
+            }
+          }
+        },
+        {
+          "name": "Update Product Category",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"categoryId\": \"{{categoryId}}\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/products/{{productId}}/category",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "products", "{{productId}}", "category"]
+            }
+          }
+        },
+        {
+          "name": "Adjust Product Stock",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"quantityDelta\": 10,\n  \"reason\": \"Manual stock count adjustment\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/products/{{productId}}/stock-adjust",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "products", "{{productId}}", "stock-adjust"]
+            }
+          }
+        },
+        {
+          "name": "Bulk Import Products",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"items\": [\n    {\n      \"name\": \"Sample Item\",\n      \"sku\": \"SKU-100\",\n      \"barcode\": null,\n      \"sellingPrice\": 100.0,\n      \"purchasePrice\": 70.0,\n      \"mrp\": 110.0,\n      \"openingStock\": 50,\n      \"lowStockThreshold\": 5,\n      \"unit\": \"PCS\",\n      \"taxRatePercent\": 18,\n      \"hsnSacCode\": \"1234\",\n      \"isService\": false,\n      \"isTaxInclusive\": true,\n      \"category\": \"General\",\n      \"subCategory\": null\n    }\n  ]\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/products/bulk-import",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "products", "bulk-import"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Invoices",
+      "auth": {
+        "type": "bearer",
+        "bearer": [{ "key": "token", "value": "{{tenantToken}}", "type": "string" }]
+      },
+      "item": [
+        {
+          "name": "Create Invoice",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"idempotencyKey\": \"{{$guid}}\",\n  \"items\": [\n    {\n      \"productId\": \"{{productId}}\",\n      \"quantity\": 2,\n      \"customUnitPrice\": null,\n      \"discountAmount\": 0\n    }\n  ],\n  \"payments\": [\n    {\n      \"paymentMode\": \"Cash\",\n      \"amount\": 40.0,\n      \"referenceNumber\": null\n    }\n  ],\n  \"customerId\": null,\n  \"placeOfSupplyCode\": \"29\",\n  \"invoiceType\": \"TaxInvoice\",\n  \"isHold\": false,\n  \"isReverseCharge\": false,\n  \"ewayBillNumber\": null,\n  \"vehicleNumber\": null,\n  \"notes\": null\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/invoices",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "invoices"]
+            }
+          }
+        },
+        {
+          "name": "Get Invoices",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/invoices?page=1&pageSize=50",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "invoices"],
+              "query": [
+                { "key": "from", "value": "2026-12-01T00:00:00Z", "disabled": true },
+                { "key": "to", "value": "2026-12-31T23:59:59Z", "disabled": true },
+                { "key": "status", "value": "Paid", "disabled": true },
+                { "key": "page", "value": "1" },
+                { "key": "pageSize", "value": "50" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Get Invoice By Id",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/invoices/{{invoiceId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "invoices", "{{invoiceId}}"]
+            }
+          }
+        },
+        {
+          "name": "Update Invoice",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"items\": [\n    {\n      \"productId\": \"{{productId}}\",\n      \"quantity\": 3,\n      \"customUnitPrice\": null,\n      \"discountAmount\": 0\n    }\n  ],\n  \"customerId\": null,\n  \"placeOfSupplyCode\": \"29\",\n  \"notes\": \"Updated items\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/invoices/{{invoiceId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "invoices", "{{invoiceId}}"]
+            }
+          }
+        },
+        {
+          "name": "Cancel Invoice",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Customer cancelled order\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/invoices/{{invoiceId}}/cancel",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "invoices", "{{invoiceId}}", "cancel"]
+            }
+          }
+        },
+        {
+          "name": "Convert Quotation To Invoice",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/invoices/{{invoiceId}}/convert-to-invoice",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "invoices", "{{invoiceId}}", "convert-to-invoice"]
+            }
+          }
+        },
+        {
+          "name": "Get Invoice PDF",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/invoices/{{invoiceId}}/pdf?format=A4",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "invoices", "{{invoiceId}}", "pdf"],
+              "query": [{ "key": "format", "value": "A4" }]
+            }
+          }
+        },
+        {
+          "name": "Get Thermal Receipt (ESC/POS)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/invoices/{{invoiceId}}/escpos?width=80&openDrawer=false",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "invoices", "{{invoiceId}}", "escpos"],
+              "query": [
+                { "key": "width", "value": "80" },
+                { "key": "openDrawer", "value": "false" }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Customers",
+      "auth": {
+        "type": "bearer",
+        "bearer": [{ "key": "token", "value": "{{tenantToken}}", "type": "string" }]
+      },
+      "item": [
+        {
+          "name": "Search Customers",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/customers?limit=50",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "customers"],
+              "query": [
+                { "key": "q", "value": "", "disabled": true },
+                { "key": "limit", "value": "50" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Create Customer",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Rahul Sharma\",\n  \"phone\": \"9876543210\",\n  \"gstin\": null,\n  \"state\": \"Karnataka\",\n  \"stateCode\": \"29\",\n  \"creditLimit\": 5000.0,\n  \"pricingTier\": \"Retail\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/customers",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "customers"]
+            }
+          }
+        },
+        {
+          "name": "Record Customer Payment",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"invoiceId\": \"{{invoiceId}}\",\n  \"paymentMode\": \"Upi\",\n  \"amount\": 500.0,\n  \"referenceNumber\": \"UPI12345\",\n  \"notes\": \"Balance settlement\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/customers/{{customerId}}/payments",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "customers", "{{customerId}}", "payments"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Suppliers",
+      "auth": {
+        "type": "bearer",
+        "bearer": [{ "key": "token", "value": "{{tenantToken}}", "type": "string" }]
+      },
+      "item": [
+        {
+          "name": "Get Suppliers",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/suppliers",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "suppliers"],
+              "query": [{ "key": "q", "value": "", "disabled": true }]
+            }
+          }
+        },
+        {
+          "name": "Create Supplier",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Metro Distributors\",\n  \"phone\": \"9988776655\",\n  \"contactPerson\": \"Anil Kumar\",\n  \"gstin\": \"29AABCU9603R1ZM\",\n  \"state\": \"Karnataka\",\n  \"stateCode\": \"29\",\n  \"paymentTermsDays\": 30\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/suppliers",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "suppliers"]
+            }
+          }
+        },
+        {
+          "name": "Get Supplier Ledger",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/suppliers/{{supplierId}}/ledger",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "suppliers", "{{supplierId}}", "ledger"]
+            }
+          }
+        },
+        {
+          "name": "Record Supplier Payment",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"purchaseOrderId\": \"{{poId}}\",\n  \"paymentMode\": \"BankTransfer\",\n  \"amount\": 2500.0,\n  \"referenceNumber\": \"NEFT98765\",\n  \"notes\": \"Partial payment\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/suppliers/{{supplierId}}/payments",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "suppliers", "{{supplierId}}", "payments"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Purchase Orders",
+      "auth": {
+        "type": "bearer",
+        "bearer": [{ "key": "token", "value": "{{tenantToken}}", "type": "string" }]
+      },
+      "item": [
+        {
+          "name": "Get Purchase Orders",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/purchase-orders",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "purchase-orders"],
+              "query": [
+                { "key": "supplierId", "value": "{{supplierId}}", "disabled": true },
+                { "key": "status", "value": "Ordered", "disabled": true },
+                { "key": "paymentStatus", "value": "Unpaid", "disabled": true }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Create Purchase Order",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"supplierId\": \"{{supplierId}}\",\n  \"items\": [\n    {\n      \"productId\": \"{{productId}}\",\n      \"orderedQty\": 50,\n      \"unitCost\": 12.0,\n      \"taxAmount\": 108.0\n    }\n  ],\n  \"notes\": \"Restock order\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/purchase-orders",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "purchase-orders"]
+            }
+          }
+        },
+        {
+          "name": "Update Purchase Order",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"supplierId\": \"{{supplierId}}\",\n  \"items\": [\n    {\n      \"productId\": \"{{productId}}\",\n      \"orderedQty\": 60,\n      \"unitCost\": 12.0,\n      \"taxAmount\": 129.6\n    }\n  ],\n  \"notes\": \"Updated quantity\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/purchase-orders/{{poId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "purchase-orders", "{{poId}}"]
+            }
+          }
+        },
+        {
+          "name": "Cancel Purchase Order",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Supplier out of stock\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/purchase-orders/{{poId}}/cancel",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "purchase-orders", "{{poId}}", "cancel"]
+            }
+          }
+        },
+        {
+          "name": "Scan Purchase Bill (OCR)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": ""
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/purchase-orders/scan-bill",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "purchase-orders", "scan-bill"]
+            }
+          }
+        },
+        {
+          "name": "Receive Purchase Order",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"supplierInvoiceNo\": \"SUP-INV-2026-01\",\n  \"paymentMode\": \"Cash\",\n  \"paidAmount\": 0,\n  \"paymentReference\": null\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/purchase-orders/{{poId}}/receive",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "purchase-orders", "{{poId}}", "receive"]
+            }
+          }
+        },
+        {
+          "name": "Upload PO Bill Document",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": ""
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/purchase-orders/{{poId}}/bill-document",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "purchase-orders", "{{poId}}", "bill-document"]
+            }
+          }
+        },
+        {
+          "name": "Download PO Bill Document",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/purchase-orders/{{poId}}/bill-document",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "purchase-orders", "{{poId}}", "bill-document"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Reports",
+      "auth": {
+        "type": "bearer",
+        "bearer": [{ "key": "token", "value": "{{tenantToken}}", "type": "string" }]
+      },
+      "item": [
+        {
+          "name": "Sales Summary",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reports/sales-summary?from=2026-12-01T00:00:00Z&to=2026-12-31T23:59:59Z",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "reports", "sales-summary"],
+              "query": [
+                { "key": "from", "value": "2026-12-01T00:00:00Z" },
+                { "key": "to", "value": "2026-12-31T23:59:59Z" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "GSTR-1 Report",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reports/gstr1?from=2026-12-01T00:00:00Z&to=2026-12-31T23:59:59Z",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "reports", "gstr1"],
+              "query": [
+                { "key": "from", "value": "2026-12-01T00:00:00Z" },
+                { "key": "to", "value": "2026-12-31T23:59:59Z" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "GSTR-3B Summary",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reports/gstr3b?from=2026-12-01T00:00:00Z&to=2026-12-31T23:59:59Z",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "reports", "gstr3b"],
+              "query": [
+                { "key": "from", "value": "2026-12-01T00:00:00Z" },
+                { "key": "to", "value": "2026-12-31T23:59:59Z" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Day Book",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reports/day-book?date=2026-12-11",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "reports", "day-book"],
+              "query": [{ "key": "date", "value": "2026-12-11" }]
+            }
+          }
+        },
+        {
+          "name": "Tally XML Export",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reports/tally-export?from=2026-12-01T00:00:00Z&to=2026-12-31T23:59:59Z",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "reports", "tally-export"],
+              "query": [
+                { "key": "from", "value": "2026-12-01T00:00:00Z" },
+                { "key": "to", "value": "2026-12-31T23:59:59Z" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Category Sales Analytics",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reports/category-sales?from=2026-12-01T00:00:00Z&to=2026-12-31T23:59:59Z",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "reports", "category-sales"],
+              "query": [
+                { "key": "from", "value": "2026-12-01T00:00:00Z" },
+                { "key": "to", "value": "2026-12-31T23:59:59Z" },
+                { "key": "parentCategoryId", "value": "{{categoryId}}", "disabled": true }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Dead Stock Report",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reports/dead-stock?days=60",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "reports", "dead-stock"],
+              "query": [{ "key": "days", "value": "60" }]
+            }
+          }
+        },
+        {
+          "name": "Profit & Loss",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reports/profit-loss?from=2026-12-01T00:00:00Z&to=2026-12-31T23:59:59Z",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "reports", "profit-loss"],
+              "query": [
+                { "key": "from", "value": "2026-12-01T00:00:00Z" },
+                { "key": "to", "value": "2026-12-31T23:59:59Z" }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Expenses",
+      "auth": {
+        "type": "bearer",
+        "bearer": [{ "key": "token", "value": "{{tenantToken}}", "type": "string" }]
+      },
+      "item": [
+        {
+          "name": "Create Expense",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"expenseCategoryId\": \"{{expenseCategoryId}}\",\n  \"amount\": 250.0,\n  \"paymentMode\": \"Cash\",\n  \"description\": \"Office supplies\",\n  \"expenseDate\": \"2026-12-11\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/expenses",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "expenses"]
+            }
+          }
+        },
+        {
+          "name": "Get Expenses",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/expenses",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "expenses"],
+              "query": [
+                { "key": "from", "value": "2026-12-01T00:00:00Z", "disabled": true },
+                { "key": "to", "value": "2026-12-31T23:59:59Z", "disabled": true },
+                { "key": "categoryId", "value": "{{expenseCategoryId}}", "disabled": true }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Get Expense Categories",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/expenses/categories",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "expenses", "categories"]
+            }
+          }
+        },
+        {
+          "name": "Create Expense Category",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Utilities\",\n  \"description\": \"Electricity, internet, and water bills\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/expenses/categories",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "expenses", "categories"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Sync",
+      "auth": {
+        "type": "bearer",
+        "bearer": [{ "key": "token", "value": "{{tenantToken}}", "type": "string" }]
+      },
+      "item": [
+        {
+          "name": "Process Offline Sync Batch",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"deviceId\": \"{{deviceId}}\",\n  \"operations\": [\n    {\n      \"entityId\": \"{{$guid}}\",\n      \"operationType\": \"CreateInvoice\",\n      \"payloadJson\": \"{}\",\n      \"clientCreatedAt\": \"2026-12-11T00:00:00Z\"\n    }\n  ]\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/sync/batch",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "sync", "batch"]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

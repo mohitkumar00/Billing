@@ -44,6 +44,7 @@ public interface IApplicationDbContext
     DbSet<AppSetting> AppSettings { get; }
     DbSet<Device> Devices { get; }
     DbSet<SyncQueueItem> SyncQueue { get; }
+    DbSet<SubscriptionPayment> SubscriptionPayments { get; }
 
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
     Task<TResult> ExecuteInTransactionAsync<TResult>(Func<CancellationToken, Task<TResult>> operation, CancellationToken cancellationToken = default);

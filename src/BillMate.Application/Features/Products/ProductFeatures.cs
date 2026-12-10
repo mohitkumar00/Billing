@@ -29,7 +29,8 @@ public sealed record ProductDto(
     string? ImagePath = null,
     Guid? CategoryId = null,
     string? CategoryName = null,
-    string? ParentCategoryName = null);
+    string? ParentCategoryName = null,
+    decimal PurchasePrice = 0m);
 
 public sealed record TaxSlabDto(
     Guid Id,
@@ -63,6 +64,38 @@ public sealed record CreateProductCommand(
     bool IsTaxInclusive = true,
     string? ImagePath = null,
     Guid? CategoryId = null) : ICommand<ProductDto>;
+
+[RequirePermission("products.manage")]
+public sealed record UpdateProductCommand(
+    Guid ProductId,
+    Guid TaxSlabId,
+    string Sku,
+    string Name,
+    decimal SellingPrice,
+    decimal PurchasePrice = 0m,
+    decimal Mrp = 0m,
+    decimal LowStockThreshold = 5m,
+    string Unit = "PCS",
+    string? Barcode = null,
+    string? HsnSacCode = null,
+    bool IsService = false,
+    bool IsTaxInclusive = true,
+    Guid? CategoryId = null) : ICommand<ProductDto>;
+
+public sealed record UpdateProductBody(
+    Guid TaxSlabId,
+    string Sku,
+    string Name,
+    decimal SellingPrice,
+    decimal PurchasePrice = 0m,
+    decimal Mrp = 0m,
+    decimal LowStockThreshold = 5m,
+    string Unit = "PCS",
+    string? Barcode = null,
+    string? HsnSacCode = null,
+    bool IsService = false,
+    bool IsTaxInclusive = true,
+    Guid? CategoryId = null);
 
 [RequirePermission("products.manage")]
 public sealed record UpdateProductCategoryCommand(Guid ProductId, Guid? CategoryId) : ICommand<ProductDto>;
@@ -115,6 +148,19 @@ public sealed class CreateProductValidator : AbstractValidator<CreateProductComm
     }
 }
 
+public sealed class UpdateProductValidator : AbstractValidator<UpdateProductCommand>
+{
+    public UpdateProductValidator()
+    {
+        RuleFor(x => x.ProductId).NotEmpty();
+        RuleFor(x => x.TaxSlabId).NotEmpty();
+        RuleFor(x => x.Sku).NotEmpty().MaximumLength(80);
+        RuleFor(x => x.Name).NotEmpty().MaximumLength(200);
+        RuleFor(x => x.SellingPrice).GreaterThanOrEqualTo(0);
+        RuleFor(x => x.PurchasePrice).GreaterThanOrEqualTo(0);
+    }
+}
+
 public sealed class AdjustStockValidator : AbstractValidator<AdjustStockCommand>
 {
     public AdjustStockValidator()
@@ -130,6 +176,7 @@ internal sealed class ProductHandlers :
     IRequestHandler<SearchProductsQuery, IReadOnlyList<ProductDto>>,
     IRequestHandler<GetLowStockProductsQuery, IReadOnlyList<ProductDto>>,
     IRequestHandler<CreateProductCommand, ProductDto>,
+    IRequestHandler<UpdateProductCommand, ProductDto>,
     IRequestHandler<UpdateProductCategoryCommand, ProductDto>,
     IRequestHandler<AdjustStockCommand, ProductDto>,
     IRequestHandler<BulkImportProductsCommand, BulkImportResultDto>
@@ -254,6 +301,45 @@ internal sealed class ProductHandlers :
                 product.Id,
                 "Opening stock"));
         }
+
+        await _db.SaveChangesAsync(ct);
+        var categories = await _db.Categories.AsNoTracking()
+            .Where(c => c.BusinessId == businessId)
+            .ToDictionaryAsync(c => c.Id, ct);
+        return Map(product, slab.TotalRate, categories);
+    }
+
+    public async Task<ProductDto> Handle(UpdateProductCommand request, CancellationToken ct)
+    {
+        var businessId = _currentUser.BusinessId ?? throw new UnauthorizedAppException("AUTH_003", "Missing business context.");
+        var product = await _db.Products
+            .FirstOrDefaultAsync(p => p.Id == request.ProductId && p.BusinessId == businessId, ct)
+            ?? throw new NotFoundException("INV_001", "Product not found.");
+
+        var slab = await _db.TaxSlabs.FirstOrDefaultAsync(t => t.Id == request.TaxSlabId && t.BusinessId == businessId, ct)
+            ?? throw new NotFoundException("TAX_001", "Tax slab not found.");
+
+        if (request.CategoryId.HasValue)
+        {
+            var catExists = await _db.Categories.AnyAsync(c => c.Id == request.CategoryId.Value && c.BusinessId == businessId, ct);
+            if (!catExists)
+                throw new NotFoundException("CAT_001", "Category not found.");
+        }
+
+        product.UpdateDetails(
+            taxSlabId: slab.Id,
+            sku: request.Sku,
+            name: request.Name,
+            sellingPrice: request.SellingPrice,
+            purchasePrice: request.PurchasePrice,
+            mrp: request.Mrp,
+            lowStockThreshold: request.LowStockThreshold,
+            unit: request.Unit,
+            barcode: request.Barcode,
+            hsnSacCode: request.HsnSacCode,
+            isService: request.IsService,
+            isTaxInclusive: request.IsTaxInclusive);
+        product.SetCategory(request.CategoryId);
 
         await _db.SaveChangesAsync(ct);
         var categories = await _db.Categories.AsNoTracking()
@@ -507,7 +593,8 @@ internal sealed class ProductHandlers :
             p.ImagePath,
             p.CategoryId,
             categoryName,
-            parentCategoryName);
+            parentCategoryName,
+            p.PurchasePrice);
     }
 
     private static HashSet<Guid> CollectCategoryTreeIds(Guid rootId, IEnumerable<Category> allCategories)
