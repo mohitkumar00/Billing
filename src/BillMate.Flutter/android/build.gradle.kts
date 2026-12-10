@@ -17,10 +17,10 @@ subprojects {
 }
 subprojects {
     plugins.withId("com.android.library") {
-        afterEvaluate {
-            extensions.configure<com.android.build.gradle.LibraryExtension> {
-                if ((compileSdk ?: 0) < 36) {
-                    compileSdk = 36
+        extensions.configure<com.android.build.api.variant.LibraryAndroidComponentsExtension> {
+            finalizeDsl { ext ->
+                if ((ext.compileSdk ?: 0) < 36) {
+                    ext.compileSdk = 36
                 }
             }
         }
