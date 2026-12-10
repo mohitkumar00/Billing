@@ -77,8 +77,8 @@ class _CommandPaletteDialogState extends State<_CommandPaletteDialog> {
       route: '/reports',
     ),
     CommandPaletteItem(
-      title: 'Backup, Restore & Printer Setup',
-      subtitle: 'Google Drive 3-step restore & thermal test print',
+      title: 'Shop Settings & Thermal Printer',
+      subtitle: 'Server QR code, thermal test print & offline sync',
       icon: Icons.settings_rounded,
       route: '/backup',
     ),

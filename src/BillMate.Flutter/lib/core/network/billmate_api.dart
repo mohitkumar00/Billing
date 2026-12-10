@@ -46,6 +46,45 @@ class BillMateApi {
         .toList();
   }
 
+  Future<ShopUserDto> createStaff({
+    required String fullName,
+    required String email,
+    required String roleName,
+    required String pin,
+    String? phone,
+  }) async {
+    final res = await _dio.post<Map<String, dynamic>>(
+      '/api/v1/auth/users',
+      data: {
+        'fullName': fullName,
+        'email': email,
+        'roleName': roleName,
+        'pin': pin,
+        if (phone != null && phone.isNotEmpty) 'phone': phone,
+      },
+    );
+    return ShopUserDto.fromJson(res.data!);
+  }
+
+  Future<ShopUserDto> updateStaff({
+    required String id,
+    required String fullName,
+    required String roleName,
+    required bool isActive,
+    String? pin,
+  }) async {
+    final res = await _dio.put<Map<String, dynamic>>(
+      '/api/v1/auth/users/$id',
+      data: {
+        'fullName': fullName,
+        'roleName': roleName,
+        'isActive': isActive,
+        if (pin != null && pin.isNotEmpty) 'pin': pin,
+      },
+    );
+    return ShopUserDto.fromJson(res.data!);
+  }
+
   // --- Categories & Products ---
   Future<List<CategoryDto>> getCategories() async {
     final res = await _dio.get<List<dynamic>>('/api/v1/categories');
@@ -62,7 +101,7 @@ class BillMateApi {
       '/api/v1/categories',
       data: {
         'name': name,
-        if (parentCategoryId != null) 'parentCategoryId': parentCategoryId,
+        if (parentCategoryId != null) 'parentId': parentCategoryId,
       },
     );
     return CategoryDto.fromJson(res.data!);
@@ -376,14 +415,34 @@ class BillMateApi {
     return res.data ?? const [];
   }
 
-  Future<List<dynamic>> getExpenses() async {
-    final res = await _dio.get<List<dynamic>>('/api/v1/expenses');
+  Future<List<dynamic>> getExpenses({DateTime? from, DateTime? to}) async {
+    final res = await _dio.get<List<dynamic>>(
+      '/api/v1/expenses',
+      queryParameters: {
+        if (from != null) 'from': from.toUtc().toIso8601String(),
+        if (to != null) 'to': to.toUtc().toIso8601String(),
+      },
+    );
     return res.data ?? const [];
   }
 
   Future<List<dynamic>> getExpenseCategories() async {
     final res = await _dio.get<List<dynamic>>('/api/v1/expenses/categories');
     return res.data ?? const [];
+  }
+
+  Future<Map<String, dynamic>> createExpenseCategory({
+    required String name,
+    String? description,
+  }) async {
+    final res = await _dio.post<Map<String, dynamic>>(
+      '/api/v1/expenses/categories',
+      data: {
+        'name': name,
+        if (description != null && description.isNotEmpty) 'description': description,
+      },
+    );
+    return res.data ?? const {};
   }
 
   Future<void> createExpense(Map<String, dynamic> body) async {

@@ -4,8 +4,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:printing/printing.dart';
 import 'package:share_plus/share_plus.dart';
-import 'package:url_launcher/url_launcher.dart';
 import '../../core/constants/design_tokens.dart';
+import '../../core/localization/app_localizations.dart';
+import '../../core/network/api_error.dart';
 import '../../core/network/billmate_api.dart';
 import '../../core/network/session_state.dart';
 import '../../core/utils/indian_retail_helpers.dart';
@@ -52,10 +53,11 @@ class _PdfViewerPageState extends ConsumerState<PdfViewerPage> {
           _loading = false;
         });
       }
-    } catch (_) {
+    } catch (e) {
       if (mounted) {
+        final isHindi = ref.read(localeProvider).languageCode == 'hi';
         setState(() {
-          _error = 'Could not load invoice PDF.';
+          _error = ApiErrorMapper.message(e, isHindi: isHindi);
           _loading = false;
         });
       }
@@ -119,15 +121,11 @@ class _PdfViewerPageState extends ConsumerState<PdfViewerPage> {
                   height: 48,
                   child: ElevatedButton.icon(
                     style: ElevatedButton.styleFrom(backgroundColor: DesignTokens.whatsApp),
-                    onPressed: () {
-                      final msg = WhatsAppShareHelper.buildInvoiceMessage(
-                        businessName: session.businessName,
-                        invoiceNumber: widget.invoiceNumber,
-                        grandTotal: 0,
-                      );
-                      final url = WhatsAppShareHelper.buildWhatsAppUrl(phone: '', message: msg);
-                      launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
-                    },
+                    onPressed: () => WhatsAppShareHelper.launchInvoiceShare(
+                      businessName: session.businessName,
+                      invoiceNumber: widget.invoiceNumber,
+                      grandTotal: 0,
+                    ),
                     icon: const Icon(Icons.chat_rounded),
                     label: const Text('WhatsApp'),
                   ),

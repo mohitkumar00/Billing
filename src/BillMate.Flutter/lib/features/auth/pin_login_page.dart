@@ -1,12 +1,17 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/constants/design_tokens.dart';
 import '../../core/localization/app_localizations.dart';
+import '../../core/network/api_error.dart';
 import '../../core/network/billmate_api.dart';
 import '../../core/network/models.dart';
 import '../../core/network/session_state.dart';
 import '../../core/realtime/signalr_sync_service.dart';
+import '../../shared/theme/app_theme.dart';
+import '../../shared/widgets/app_animations.dart';
+import 'auth_split_layout.dart';
 
 class PinLoginPage extends ConsumerStatefulWidget {
   const PinLoginPage({super.key});
@@ -16,9 +21,10 @@ class PinLoginPage extends ConsumerStatefulWidget {
 }
 
 class _PinLoginPageState extends ConsumerState<PinLoginPage> {
+  final _pinCtrl = TextEditingController();
   List<ShopUserDto> _users = const [];
   ShopUserDto? _selectedUser;
-  String _pin = '';
+  bool _obscurePin = true;
   bool _loading = false;
   String? _error;
 
@@ -26,6 +32,12 @@ class _PinLoginPageState extends ConsumerState<PinLoginPage> {
   void initState() {
     super.initState();
     _loadUsers();
+  }
+
+  @override
+  void dispose() {
+    _pinCtrl.dispose();
+    super.dispose();
   }
 
   Future<void> _loadUsers() async {
@@ -42,21 +54,9 @@ class _PinLoginPageState extends ConsumerState<PinLoginPage> {
     }
   }
 
-  void _appendDigit(String d) {
-    if (_pin.length >= 6) return;
-    setState(() {
-      _pin += d;
-      _error = null;
-    });
-  }
-
-  void _backspace() {
-    if (_pin.isEmpty) return;
-    setState(() => _pin = _pin.substring(0, _pin.length - 1));
-  }
-
   Future<void> _unlock() async {
-    if (_selectedUser == null || _pin.length < 4) {
+    final pin = _pinCtrl.text.trim();
+    if (_selectedUser == null || pin.length < 4) {
       setState(() => _error = 'Select staff and enter 4–6 digit PIN');
       return;
     }
@@ -68,16 +68,20 @@ class _PinLoginPageState extends ConsumerState<PinLoginPage> {
       final session = ref.read(sessionProvider);
       final auth = await ref.read(billMateApiProvider).pinLogin(
             userId: _selectedUser!.id,
-            pin: _pin,
+            pin: pin,
             deviceId: session.deviceId,
           );
       await ref.read(sessionProvider.notifier).applyAuth(auth);
-      await ref.read(signalRServiceProvider).connect();
-      if (mounted) context.go('/dashboard');
-    } catch (_) {
+      ref.read(signalRServiceProvider).connect();
+      if (mounted) {
+        final updated = ref.read(sessionProvider);
+        context.go(updated.isCashierOnly ? '/pos' : '/dashboard');
+      }
+    } catch (e) {
+      final isHindi = ref.read(localeProvider).languageCode == 'hi';
       setState(() {
-        _error = 'Incorrect PIN. Please try again.';
-        _pin = '';
+        _error = ApiErrorMapper.message(e, isHindi: isHindi);
+        _pinCtrl.clear();
       });
     } finally {
       if (mounted) setState(() => _loading = false);
@@ -88,164 +92,187 @@ class _PinLoginPageState extends ConsumerState<PinLoginPage> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations(ref.watch(localeProvider));
     final session = ref.watch(sessionProvider);
+    final bm = context.bm;
 
-    return Scaffold(
-      backgroundColor: DesignTokens.surfaceBase,
-      body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(DesignTokens.spaceLG),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 420),
-              child: Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(DesignTokens.spaceXL),
-                  child: Column(
-                    children: [
-                      Text(
-                        session.businessName,
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        l10n.tr('auth_pin_title'),
-                        style: Theme.of(context).textTheme.headlineSmall,
-                      ),
-                      const SizedBox(height: DesignTokens.spaceLG),
-                      if (_users.isNotEmpty)
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          alignment: WrapAlignment.center,
-                          children: [
-                            for (final u in _users)
-                              ChoiceChip(
-                                selected: _selectedUser?.id == u.id,
-                                label: Text('${u.fullName} • ${u.role}'),
-                                avatar: CircleAvatar(
-                                  radius: 12,
-                                  child: Text(
-                                    u.fullName.isNotEmpty ? u.fullName[0].toUpperCase() : '?',
-                                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
-                                  ),
-                                ),
-                                onSelected: (_) => setState(() => _selectedUser = u),
-                              ),
-                          ],
-                        ),
-                      const SizedBox(height: DesignTokens.spaceLG),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: List.generate(
-                          6,
-                          (i) => Container(
-                            margin: const EdgeInsets.symmetric(horizontal: 6),
-                            width: 16,
-                            height: 16,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: i < _pin.length
-                                  ? Theme.of(context).colorScheme.primary
-                                  : DesignTokens.surfaceMuted,
-                              border: Border.all(color: DesignTokens.borderSubtle),
-                            ),
-                          ),
-                        ),
-                      ),
-                      if (_error != null) ...[
-                        const SizedBox(height: 12),
-                        Text(_error!, style: const TextStyle(color: DesignTokens.danger, fontSize: 13)),
-                      ],
-                      const SizedBox(height: DesignTokens.spaceLG),
-                      SizedBox(
-                        width: 240,
-                        child: GridView.count(
-                          shrinkWrap: true,
-                          physics: const NeverScrollableScrollPhysics(),
-                          crossAxisCount: 3,
-                          mainAxisSpacing: 12,
-                          crossAxisSpacing: 12,
-                          childAspectRatio: 1.15,
-                          children: [
-                            for (final d in ['1', '2', '3', '4', '5', '6', '7', '8', '9'])
-                              _PinKey(label: d, onTap: () => _appendDigit(d)),
-                            _PinKey(
-                              icon: Icons.backspace_outlined,
-                              onTap: _backspace,
-                            ),
-                            _PinKey(label: '0', onTap: () => _appendDigit('0')),
-                            _PinKey(
-                              icon: Icons.check_rounded,
-                              backgroundColor: DesignTokens.success,
-                              foregroundColor: Colors.white,
-                              onTap: _loading ? () {} : _unlock,
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: DesignTokens.spaceLG),
-                      TextButton.icon(
-                        onPressed: () async {
-                          await ref.read(sessionProvider.notifier).signOut();
-                          if (context.mounted) context.go('/login');
-                        },
-                        icon: const Icon(Icons.settings_outlined, size: 18),
-                        label: Text(l10n.tr('auth_shop_settings')),
-                      ),
-                    ],
+    return AuthSplitLayout(
+      brandTitle: '${session.businessName}\nCounter Terminal',
+      brandSubtitle:
+          'Select your staff profile and enter your quick PIN to resume billing.',
+      maxCardWidth: 440,
+      card: Container(
+        decoration: BoxDecoration(
+          color: bm.surfaceCard,
+          borderRadius: BorderRadius.circular(DesignTokens.radiusCard),
+          border: Border.all(color: bm.borderSubtle),
+          boxShadow: bm.cardShadow,
+        ),
+        padding: const EdgeInsets.all(DesignTokens.spaceXL),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              session.businessName,
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            const SizedBox(height: 4),
+            Text(
+              l10n.tr('auth_pin_title'),
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.headlineSmall,
+            ),
+            const SizedBox(height: DesignTokens.spaceLG),
+            if (_users.isNotEmpty)
+              Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                alignment: WrapAlignment.center,
+                children: [
+                  for (final u in _users)
+                    _StaffAvatarCard(
+                      user: u,
+                      selected: _selectedUser?.id == u.id,
+                      onTap: () => setState(() => _selectedUser = u),
+                    ),
+                ],
+              ),
+            const SizedBox(height: DesignTokens.spaceLG),
+            TextField(
+              controller: _pinCtrl,
+              autofocus: true,
+              keyboardType: TextInputType.number,
+              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+              maxLength: 6,
+              obscureText: _obscurePin,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: 22,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 8,
+              ),
+              onChanged: (_) {
+                if (_error != null) setState(() => _error = null);
+              },
+              onSubmitted: (_) => _unlock(),
+              decoration: InputDecoration(
+                labelText: 'Enter 4–6 Digit PIN',
+                counterText: '',
+                prefixIcon: const Icon(Icons.pin_outlined),
+                suffixIcon: IconButton(
+                  onPressed: () => setState(() => _obscurePin = !_obscurePin),
+                  icon: Icon(
+                    _obscurePin
+                        ? Icons.visibility_outlined
+                        : Icons.visibility_off_outlined,
                   ),
                 ),
               ),
             ),
-          ),
+            if (_error != null) ...[
+              const SizedBox(height: 10),
+              Text(
+                _error!,
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: DesignTokens.danger, fontSize: 13),
+              ),
+            ],
+            const SizedBox(height: DesignTokens.spaceLG),
+            SizedBox(
+              height: 48,
+              child: ElevatedButton.icon(
+                onPressed: _loading ? null : _unlock,
+                icon: _loading
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                      )
+                    : const Icon(Icons.lock_open_rounded, size: 18),
+                label: Text(_loading ? 'Unlocking...' : 'Unlock Terminal'),
+              ),
+            ),
+            const SizedBox(height: DesignTokens.spaceMD),
+            TextButton.icon(
+              onPressed: () async {
+                await ref.read(sessionProvider.notifier).signOut();
+                if (context.mounted) context.go('/login');
+              },
+              icon: const Icon(Icons.settings_outlined, size: 18),
+              label: Text(l10n.tr('auth_shop_settings')),
+            ),
+          ],
         ),
       ),
     );
   }
 }
 
-class _PinKey extends StatelessWidget {
-  final String? label;
-  final IconData? icon;
+class _StaffAvatarCard extends StatelessWidget {
+  final ShopUserDto user;
+  final bool selected;
   final VoidCallback onTap;
-  final Color? backgroundColor;
-  final Color? foregroundColor;
 
-  const _PinKey({
-    this.label,
-    this.icon,
+  const _StaffAvatarCard({
+    required this.user,
+    required this.selected,
     required this.onTap,
-    this.backgroundColor,
-    this.foregroundColor,
   });
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: backgroundColor ?? DesignTokens.surfaceCard,
-      borderRadius: BorderRadius.circular(12),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(12),
-        onTap: onTap,
-        child: Container(
-          constraints: const BoxConstraints(minWidth: 56, minHeight: 56),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(
-              color: backgroundColor ?? DesignTokens.borderSubtle,
-            ),
+    final bm = context.bm;
+    final primary = Theme.of(context).colorScheme.primary;
+    final initial = user.fullName.isNotEmpty ? user.fullName[0].toUpperCase() : '?';
+
+    return TactilePressScale(
+      onTap: onTap,
+      pressedScale: 0.96,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 160),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: selected ? bm.primarySoft : bm.surfaceMuted,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: selected ? primary : bm.borderSubtle,
+            width: selected ? 1.6 : 1,
           ),
-          alignment: Alignment.center,
-          child: icon != null
-              ? Icon(icon, color: foregroundColor ?? DesignTokens.textPrimary)
-              : Text(
-                  label ?? '',
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            CircleAvatar(
+              radius: 15,
+              backgroundColor: selected ? primary : bm.surfaceCard,
+              child: Text(
+                initial,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: selected ? Colors.white : bm.textPrimary,
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  user.fullName,
                   style: TextStyle(
-                    fontSize: 20,
+                    fontSize: 13,
                     fontWeight: FontWeight.w700,
-                    color: foregroundColor ?? DesignTokens.textPrimary,
+                    color: selected ? primary : bm.textPrimary,
                   ),
                 ),
+                Text(
+                  user.role,
+                  style: TextStyle(fontSize: 11, color: bm.textMuted),
+                ),
+              ],
+            ),
+          ],
         ),
       ),
     );

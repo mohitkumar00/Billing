@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:intl/intl.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 final NumberFormat _inrFormat = NumberFormat.currency(
   locale: 'en_IN',
@@ -119,5 +120,47 @@ abstract final class WhatsAppShareHelper {
     }
     sb.writeln('Thank you!');
     return sb.toString().trim();
+  }
+
+  static Future<bool> launchText({
+    required String phone,
+    required String message,
+  }) async {
+    final url = buildWhatsAppUrl(phone: phone, message: message);
+    return launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+  }
+
+  static Future<bool> launchInvoiceShare({
+    required String businessName,
+    required String invoiceNumber,
+    required double grandTotal,
+    double balanceDue = 0,
+    String? customerPhone,
+    String? upiVpa,
+  }) {
+    final msg = buildInvoiceMessage(
+      businessName: businessName,
+      invoiceNumber: invoiceNumber,
+      grandTotal: grandTotal,
+      balanceDue: balanceDue,
+      upiVpa: upiVpa,
+    );
+    return launchText(phone: customerPhone ?? '', message: msg);
+  }
+
+  static Future<bool> launchKhataReminder({
+    required String businessName,
+    required String customerName,
+    required double balanceDue,
+    String? customerPhone,
+    String? upiVpa,
+  }) {
+    final msg = buildKhataReminderMessage(
+      businessName: businessName,
+      customerName: customerName,
+      balanceDue: balanceDue,
+      upiVpa: upiVpa,
+    );
+    return launchText(phone: customerPhone ?? '', message: msg);
   }
 }

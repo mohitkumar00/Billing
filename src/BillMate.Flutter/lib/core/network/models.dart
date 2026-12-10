@@ -33,7 +33,7 @@ class AuthResponseDto {
         expiresAt: j['expiresAt']?.toString() ?? '',
         userId: (j['userId'] ?? '').toString(),
         fullName: j['fullName'] as String? ?? 'Cashier',
-        role: j['role']?.toString() ?? 'Cashier',
+        role: (j['roleName'] ?? j['role'])?.toString() ?? 'Cashier',
         businessId: (j['businessId'] ?? '').toString(),
         shopCode: j['shopCode'] as String? ?? '',
         businessName: j['businessName'] as String? ?? 'BillMate Shop',
@@ -62,7 +62,7 @@ class ShopUserDto {
         id: (j['id'] ?? '').toString(),
         fullName: j['fullName'] as String? ?? '',
         email: j['email'] as String? ?? '',
-        role: j['role']?.toString() ?? 'Cashier',
+        role: (j['roleName'] ?? j['role'])?.toString() ?? 'Cashier',
         isActive: j['isActive'] as bool? ?? true,
       );
 }
@@ -85,7 +85,7 @@ class CategoryDto {
   factory CategoryDto.fromJson(Map<String, dynamic> j) => CategoryDto(
         id: (j['id'] ?? '').toString(),
         name: j['name'] as String? ?? '',
-        parentCategoryId: j['parentCategoryId']?.toString(),
+        parentCategoryId: (j['parentId'] ?? j['parentCategoryId'])?.toString(),
         productCount: (j['productCount'] as num?)?.toInt() ?? 0,
         children: (j['children'] as List<dynamic>? ?? const [])
             .map((e) => CategoryDto.fromJson(e as Map<String, dynamic>))
@@ -114,6 +114,7 @@ class ProductDto {
   final String? barcode;
   final String? categoryId;
   final String? categoryName;
+  final String? parentCategoryName;
   final double sellingPrice;
   final double purchasePrice;
   final double mrp;
@@ -132,6 +133,7 @@ class ProductDto {
     this.barcode,
     this.categoryId,
     this.categoryName,
+    this.parentCategoryName,
     required this.sellingPrice,
     this.purchasePrice = 0,
     this.mrp = 0,
@@ -154,6 +156,7 @@ class ProductDto {
         barcode: j['barcode'] as String?,
         categoryId: j['categoryId']?.toString(),
         categoryName: j['categoryName'] as String?,
+        parentCategoryName: j['parentCategoryName'] as String?,
         sellingPrice: (j['sellingPrice'] as num?)?.toDouble() ?? 0,
         purchasePrice: (j['purchasePrice'] as num?)?.toDouble() ?? 0,
         mrp: (j['mrp'] as num?)?.toDouble() ?? 0,
@@ -224,7 +227,10 @@ class InvoiceSummaryDto {
         grandTotal: (j['grandTotal'] as num?)?.toDouble() ?? 0,
         paidAmount: (j['paidAmount'] as num?)?.toDouble() ?? 0,
         balanceDue: (j['balanceDue'] as num?)?.toDouble() ?? 0,
-        issuedAt: DateTime.tryParse(j['issuedAt']?.toString() ?? '') ?? DateTime.now(),
+        issuedAt: DateTime.tryParse(
+              (j['invoiceDate'] ?? j['issuedAt'] ?? '').toString(),
+            ) ??
+            DateTime.now(),
       );
 }
 
@@ -251,7 +257,7 @@ class InvoiceLineDto {
 
   factory InvoiceLineDto.fromJson(Map<String, dynamic> j) => InvoiceLineDto(
         productId: (j['productId'] ?? '').toString(),
-        productName: j['productName'] as String? ?? '',
+        productName: (j['itemName'] ?? j['productName'] ?? '') as String,
         quantity: (j['quantity'] as num?)?.toDouble() ?? 1,
         unitPrice: (j['unitPrice'] as num?)?.toDouble() ?? 0,
         discountAmount: (j['discountAmount'] as num?)?.toDouble() ?? 0,
@@ -312,7 +318,10 @@ class InvoiceDto {
         grandTotal: (j['grandTotal'] as num?)?.toDouble() ?? 0,
         paidAmount: (j['paidAmount'] as num?)?.toDouble() ?? 0,
         balanceDue: (j['balanceDue'] as num?)?.toDouble() ?? 0,
-        issuedAt: DateTime.tryParse(j['issuedAt']?.toString() ?? '') ?? DateTime.now(),
+        issuedAt: DateTime.tryParse(
+              (j['invoiceDate'] ?? j['issuedAt'] ?? '').toString(),
+            ) ??
+            DateTime.now(),
         notes: j['notes'] as String?,
         items: (j['items'] as List<dynamic>? ?? const [])
             .map((e) => InvoiceLineDto.fromJson(e as Map<String, dynamic>))

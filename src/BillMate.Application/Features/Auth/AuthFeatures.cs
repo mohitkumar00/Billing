@@ -1,5 +1,6 @@
 using BillMate.Application.Common.Exceptions;
 using BillMate.Application.Common.Interfaces;
+using BillMate.Application.Common.Security;
 using BillMate.Domain.Entities;
 using FluentValidation;
 using MediatR;
@@ -40,6 +41,40 @@ public sealed record LogoutCommand(string RefreshToken) : ICommand<Unit>;
 
 public sealed record GetShopUsersQuery : IQuery<IReadOnlyList<ShopUserDto>>;
 
+[RequirePermission("settings.manage")]
+public sealed record CreateStaffCommand(
+    string FullName,
+    string Email,
+    string RoleName,
+    string Pin,
+    string? Phone = null,
+    string? Password = null) : ICommand<ShopUserDto>;
+
+[RequirePermission("settings.manage")]
+public sealed record UpdateStaffCommand(
+    Guid Id,
+    string FullName,
+    string RoleName,
+    bool IsActive,
+    string? Pin = null) : ICommand<ShopUserDto>;
+
+public sealed record UpdateStaffBody(
+    string FullName,
+    string RoleName,
+    bool IsActive,
+    string? Pin = null);
+
+public sealed class CreateStaffValidator : AbstractValidator<CreateStaffCommand>
+{
+    public CreateStaffValidator()
+    {
+        RuleFor(x => x.FullName).NotEmpty().MaximumLength(120);
+        RuleFor(x => x.Email).NotEmpty().EmailAddress().MaximumLength(180);
+        RuleFor(x => x.RoleName).NotEmpty();
+        RuleFor(x => x.Pin).NotEmpty().Length(4, 6).Matches(@"^\d+$");
+    }
+}
+
 public sealed class LoginCommandValidator : AbstractValidator<LoginCommand>
 {
     public LoginCommandValidator()
@@ -62,7 +97,9 @@ internal sealed class AuthHandlers :
     IRequestHandler<PinLoginCommand, AuthResponse>,
     IRequestHandler<RefreshTokenCommand, AuthResponse>,
     IRequestHandler<LogoutCommand, Unit>,
-    IRequestHandler<GetShopUsersQuery, IReadOnlyList<ShopUserDto>>
+    IRequestHandler<GetShopUsersQuery, IReadOnlyList<ShopUserDto>>,
+    IRequestHandler<CreateStaffCommand, ShopUserDto>,
+    IRequestHandler<UpdateStaffCommand, ShopUserDto>
 {
     private readonly IApplicationDbContext _db;
     private readonly IPasswordHasher _hasher;
@@ -299,6 +336,73 @@ internal sealed class AuthHandlers :
             .OrderBy(u => u.FullName)
             .Select(u => new ShopUserDto(u.Id, u.FullName, u.Email, u.Role != null ? u.Role.Name : "CASHIER"))
             .ToListAsync(ct);
+    }
+
+    public async Task<ShopUserDto> Handle(CreateStaffCommand request, CancellationToken ct)
+    {
+        var businessId = _currentUser.BusinessId
+            ?? throw new UnauthorizedAppException("AUTH_003", "Missing business context.");
+        var normalizedEmail = request.Email.Trim().ToLowerInvariant();
+        var exists = await _db.Users.AnyAsync(u => u.BusinessId == businessId && u.Email == normalizedEmail, ct);
+        if (exists)
+            throw new ConflictException("AUTH_005", "A staff member with this email already exists.");
+
+        var role = await ResolveOrCreateRoleAsync(businessId, request.RoleName, ct);
+        var passwordHash = _hasher.Hash(string.IsNullOrWhiteSpace(request.Password) ? request.Pin : request.Password);
+        var pinHash = _hasher.Hash(request.Pin.Trim());
+
+        var user = User.Create(
+            businessId: businessId,
+            roleId: role.Id,
+            fullName: request.FullName,
+            email: normalizedEmail,
+            passwordHash: passwordHash,
+            phone: request.Phone,
+            pinHash: pinHash);
+
+        _db.Users.Add(user);
+        await _db.SaveChangesAsync(ct);
+        return new ShopUserDto(user.Id, user.FullName, user.Email, role.Name);
+    }
+
+    public async Task<ShopUserDto> Handle(UpdateStaffCommand request, CancellationToken ct)
+    {
+        var businessId = _currentUser.BusinessId
+            ?? throw new UnauthorizedAppException("AUTH_003", "Missing business context.");
+        var user = await _db.Users.FirstOrDefaultAsync(u => u.Id == request.Id && u.BusinessId == businessId, ct)
+            ?? throw new NotFoundException("AUTH_006", "Staff member not found.");
+
+        var role = await ResolveOrCreateRoleAsync(businessId, request.RoleName, ct);
+        user.UpdateProfile(request.FullName, role.Id, request.IsActive);
+        if (!string.IsNullOrWhiteSpace(request.Pin))
+            user.SetPinHash(_hasher.Hash(request.Pin.Trim()));
+
+        await _db.SaveChangesAsync(ct);
+        return new ShopUserDto(user.Id, user.FullName, user.Email, role.Name);
+    }
+
+    private async Task<Role> ResolveOrCreateRoleAsync(Guid businessId, string roleName, CancellationToken ct)
+    {
+        var normalized = roleName.Trim().ToUpperInvariant();
+        var role = await _db.Roles.FirstOrDefaultAsync(r => r.BusinessId == businessId && r.Name == normalized, ct);
+        if (role is not null) return role;
+
+        role = Role.Create(businessId, normalized, $"{normalized} role");
+        if (normalized == "CASHIER")
+        {
+            role.GrantPermission("pos.bill");
+            role.GrantPermission("invoices.view");
+            role.GrantPermission("customers.manage");
+            role.GrantPermission("products.manage");
+        }
+        else if (normalized == "MANAGER")
+        {
+            foreach (var p in new[] { "pos.bill", "invoices.view", "invoices.cancel", "products.manage", "customers.manage", "purchases.manage", "reports.gst" })
+                role.GrantPermission(p);
+        }
+        _db.Roles.Add(role);
+        await _db.SaveChangesAsync(ct);
+        return role;
     }
 
     private static void EnsureBusinessActive(Business business)

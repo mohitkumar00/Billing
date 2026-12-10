@@ -41,6 +41,13 @@ public static class ApiEndpoints
         var secured = v1.MapGroup(string.Empty).RequireAuthorization("TenantUser");
         secured.MapGet("/auth/users", async (ISender sender, CancellationToken ct) =>
             Results.Ok(await sender.Send(new GetShopUsersQuery(), ct)));
+        secured.MapPost("/auth/users", async (CreateStaffCommand cmd, ISender sender, CancellationToken ct) =>
+        {
+            var created = await sender.Send(cmd, ct);
+            return Results.Created($"/api/v1/auth/users/{created.Id}", created);
+        });
+        secured.MapPut("/auth/users/{id:guid}", async (Guid id, UpdateStaffBody body, ISender sender, CancellationToken ct) =>
+            Results.Ok(await sender.Send(new UpdateStaffCommand(id, body.FullName, body.RoleName, body.IsActive, body.Pin), ct)));
 
         // Super Admin endpoints
         var superAdmin = v1.MapGroup("/superadmin").RequireAuthorization("SuperAdmin");
@@ -293,6 +300,11 @@ public static class ApiEndpoints
             Results.Ok(await sender.Send(new GetExpensesQuery(from, to, categoryId), ct)));
         expenses.MapGet("/categories", async (ISender sender, CancellationToken ct) =>
             Results.Ok(await sender.Send(new GetExpenseCategoriesQuery(), ct)));
+        expenses.MapPost("/categories", async (CreateExpenseCategoryCommand cmd, ISender sender, CancellationToken ct) =>
+        {
+            var created = await sender.Send(cmd, ct);
+            return Results.Created($"/api/v1/expenses/categories/{created.Id}", created);
+        });
 
         // Offline Sync Batch
         secured.MapPost("/sync/batch", async (ProcessOfflineSyncBatchCommand cmd, ISender sender, CancellationToken ct) =>

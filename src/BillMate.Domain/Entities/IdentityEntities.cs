@@ -112,6 +112,16 @@ public sealed class User : BaseEntity, IAggregateRoot
         MarkUpdated();
     }
 
+    public void UpdateProfile(string fullName, Guid roleId, bool isActive)
+    {
+        if (string.IsNullOrWhiteSpace(fullName))
+            throw new DomainException("VAL_071", "User full name is required.");
+        FullName = fullName.Trim();
+        RoleId = roleId;
+        IsActive = isActive;
+        MarkUpdated();
+    }
+
     public void SetPasswordHash(string passwordHash)
     {
         if (string.IsNullOrWhiteSpace(passwordHash))

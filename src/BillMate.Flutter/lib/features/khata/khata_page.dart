@@ -1,12 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:url_launcher/url_launcher.dart';
 import '../../core/constants/design_tokens.dart';
 import '../../core/localization/app_localizations.dart';
+import '../../core/network/api_error.dart';
 import '../../core/network/billmate_api.dart';
 import '../../core/network/models.dart';
 import '../../core/network/session_state.dart';
 import '../../core/utils/indian_retail_helpers.dart';
+import '../../shared/theme/app_theme.dart';
+import '../../shared/widgets/app_animations.dart';
+import '../../shared/widgets/saas_components.dart';
 import '../../shared/widgets/state_views.dart';
 
 class KhataPage extends ConsumerStatefulWidget {
@@ -18,11 +21,13 @@ class KhataPage extends ConsumerStatefulWidget {
 
 class _KhataPageState extends ConsumerState<KhataPage> {
   bool _isCustomerTab = true;
+  bool _dueOnly = false;
   bool _loading = true;
   String? _error;
   String _search = '';
   List<CustomerDto> _customers = const [];
   List<SupplierDto> _suppliers = const [];
+  final Set<String> _remindedIds = {};
 
   @override
   void initState() {
@@ -45,10 +50,11 @@ class _KhataPageState extends ConsumerState<KhataPage> {
         if (mounted) setState(() => _suppliers = list);
       }
       if (mounted) setState(() => _loading = false);
-    } catch (_) {
+    } catch (e) {
       if (mounted) {
+        final isHindi = ref.read(localeProvider).languageCode == 'hi';
         setState(() {
-          _error = 'Could not load Khata ledger.';
+          _error = ApiErrorMapper.message(e, isHindi: isHindi);
           _loading = false;
         });
       }
@@ -63,7 +69,7 @@ class _KhataPageState extends ConsumerState<KhataPage> {
     final saved = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: DesignTokens.surfaceCard,
+      backgroundColor: context.bm.surfaceCard,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModalState) => Padding(
           padding: EdgeInsets.fromLTRB(
@@ -111,13 +117,23 @@ class _KhataPageState extends ConsumerState<KhataPage> {
                   style: ElevatedButton.styleFrom(backgroundColor: DesignTokens.success),
                   onPressed: () async {
                     final amt = double.tryParse(amtCtrl.text.trim()) ?? 0;
-                    if (amt <= 0) return;
-                    await ref.read(billMateApiProvider).recordCustomerPayment(
-                          customerId: c.id,
-                          paymentMode: mode,
-                          amount: amt,
-                        );
-                    if (ctx.mounted) Navigator.pop(ctx, true);
+                    if (amt <= 0) {
+                      AppToast.showError(ctx, 'Please enter a valid amount.');
+                      return;
+                    }
+                    try {
+                      await ref.read(billMateApiProvider).recordCustomerPayment(
+                            customerId: c.id,
+                            paymentMode: mode,
+                            amount: amt,
+                          );
+                      if (ctx.mounted) Navigator.pop(ctx, true);
+                    } catch (e) {
+                      if (ctx.mounted) {
+                        final isHindi = ref.read(localeProvider).languageCode == 'hi';
+                        AppToast.showError(ctx, ApiErrorMapper.message(e, isHindi: isHindi));
+                      }
+                    }
                   },
                   icon: const Icon(Icons.check_circle_rounded),
                   label: const Text('Confirm Received'),
@@ -139,7 +155,7 @@ class _KhataPageState extends ConsumerState<KhataPage> {
     final saved = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: DesignTokens.surfaceCard,
+      backgroundColor: context.bm.surfaceCard,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModalState) => Padding(
           padding: EdgeInsets.fromLTRB(
@@ -177,13 +193,23 @@ class _KhataPageState extends ConsumerState<KhataPage> {
                 child: ElevatedButton.icon(
                   onPressed: () async {
                     final amt = double.tryParse(amtCtrl.text.trim()) ?? 0;
-                    if (amt <= 0) return;
-                    await ref.read(billMateApiProvider).recordSupplierPayment(
-                          supplierId: s.id,
-                          paymentMode: mode,
-                          amount: amt,
-                        );
-                    if (ctx.mounted) Navigator.pop(ctx, true);
+                    if (amt <= 0) {
+                      AppToast.showError(ctx, 'Please enter a valid amount.');
+                      return;
+                    }
+                    try {
+                      await ref.read(billMateApiProvider).recordSupplierPayment(
+                            supplierId: s.id,
+                            paymentMode: mode,
+                            amount: amt,
+                          );
+                      if (ctx.mounted) Navigator.pop(ctx, true);
+                    } catch (e) {
+                      if (ctx.mounted) {
+                        final isHindi = ref.read(localeProvider).languageCode == 'hi';
+                        AppToast.showError(ctx, ApiErrorMapper.message(e, isHindi: isHindi));
+                      }
+                    }
                   },
                   icon: const Icon(Icons.check_rounded),
                   label: const Text('Confirm Payment'),
@@ -215,86 +241,80 @@ class _KhataPageState extends ConsumerState<KhataPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              SegmentedButton<bool>(
-                segments: [
-                  ButtonSegment(
-                    value: true,
-                    icon: const Icon(Icons.people_outline_rounded),
-                    label: Text(l10n.tr('khata_customers_tab')),
-                  ),
-                  ButtonSegment(
-                    value: false,
-                    icon: const Icon(Icons.local_shipping_outlined),
-                    label: Text(l10n.tr('khata_vendors_tab')),
+              SaasPageHeader(
+                title: l10n.tr('nav_khata'),
+                subtitle: 'Customer credit & vendor payables',
+                actions: [
+                  SegmentedButton<bool>(
+                    segments: [
+                      ButtonSegment(
+                        value: true,
+                        icon: const Icon(Icons.people_outline_rounded, size: 17),
+                        label: Text(l10n.tr('khata_customers_tab')),
+                      ),
+                      ButtonSegment(
+                        value: false,
+                        icon: const Icon(Icons.local_shipping_outlined, size: 17),
+                        label: Text(l10n.tr('khata_vendors_tab')),
+                      ),
+                    ],
+                    selected: {_isCustomerTab},
+                    onSelectionChanged: (s) {
+                      setState(() => _isCustomerTab = s.first);
+                      _load();
+                    },
                   ),
                 ],
-                selected: {_isCustomerTab},
-                onSelectionChanged: (s) {
-                  setState(() => _isCustomerTab = s.first);
-                  _load();
-                },
               ),
               const SizedBox(height: 12),
               if (_isCustomerTab)
                 Row(
                   children: [
                     Expanded(
-                      child: Container(
-                        padding: const EdgeInsets.all(14),
-                        decoration: BoxDecoration(
-                          color: DesignTokens.dangerBg,
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              l10n.tr('khata_total_due'),
-                              style: const TextStyle(fontSize: 12, color: DesignTokens.danger, fontWeight: FontWeight.w600),
-                            ),
-                            Text(
-                              formatInr(totalDue),
-                              style: tabularMoneyStyle.copyWith(fontSize: 18, color: DesignTokens.danger),
-                            ),
-                          ],
-                        ),
+                      child: SaasStatCard(
+                        index: 0,
+                        label: l10n.tr('khata_total_due'),
+                        value: formatInr(totalDue),
+                        icon: Icons.account_balance_wallet_outlined,
+                        accentColor: DesignTokens.danger,
                       ),
                     ),
                     const SizedBox(width: 12),
                     Expanded(
-                      child: Container(
-                        padding: const EdgeInsets.all(14),
-                        decoration: BoxDecoration(
-                          color: DesignTokens.warningBg,
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              l10n.tr('khata_customers_due'),
-                              style: const TextStyle(fontSize: 12, color: DesignTokens.warning, fontWeight: FontWeight.w600),
-                            ),
-                            Text(
-                              '$dueCount',
-                              style: tabularMoneyStyle.copyWith(fontSize: 18, color: DesignTokens.warning),
-                            ),
-                          ],
-                        ),
+                      child: SaasStatCard(
+                        index: 1,
+                        label: l10n.tr('khata_customers_due'),
+                        value: '$dueCount',
+                        icon: Icons.people_outline_rounded,
+                        accentColor: DesignTokens.warning,
                       ),
                     ),
                   ],
                 ),
               const SizedBox(height: 12),
-              TextField(
-                decoration: InputDecoration(
-                  hintText: l10n.tr('khata_search'),
-                  prefixIcon: const Icon(Icons.search_rounded),
-                ),
-                onChanged: (v) {
-                  _search = v;
-                  _load();
-                },
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      decoration: InputDecoration(
+                        hintText: l10n.tr('khata_search'),
+                        prefixIcon: const Icon(Icons.search_rounded),
+                      ),
+                      onChanged: (v) {
+                        _search = v;
+                        _load();
+                      },
+                    ),
+                  ),
+                  if (_isCustomerTab) ...[
+                    const SizedBox(width: 10),
+                    FilterChip(
+                      selected: _dueOnly,
+                      label: const Text('Due Only'),
+                      onSelected: (v) => setState(() => _dueOnly = v),
+                    ),
+                  ],
+                ],
               ),
             ],
           ),
@@ -305,19 +325,26 @@ class _KhataPageState extends ConsumerState<KhataPage> {
               : _error != null
                   ? ErrorStateView(message: _error!, onRetry: _load)
                   : _isCustomerTab
-                      ? (_customers.isEmpty
-                          ? const EmptyStateView(
+                      ? (() {
+                          final list = _dueOnly
+                              ? (_customers.where((c) => c.outstandingBalance > 0).toList()
+                                ..sort((a, b) => b.outstandingBalance.compareTo(a.outstandingBalance)))
+                              : _customers;
+                          if (list.isEmpty) {
+                            return const EmptyStateView(
                               icon: Icons.menu_book_rounded,
                               title: 'No customers found',
                               subtitle: 'Customers added during POS billing will appear here.',
-                            )
-                          : ListView.separated(
+                            );
+                          }
+                          return ListView.separated(
                               padding: const EdgeInsets.all(16),
-                              itemCount: _customers.length,
+                              itemCount: list.length,
                               separatorBuilder: (_, __) => const SizedBox(height: 8),
                               itemBuilder: (_, i) {
-                                final c = _customers[i];
+                                final c = list[i];
                                 final hasDue = c.outstandingBalance > 0;
+                                final reminded = _remindedIds.contains(c.id);
                                 return Card(
                                   child: Padding(
                                     padding: const EdgeInsets.all(12),
@@ -329,7 +356,10 @@ class _KhataPageState extends ConsumerState<KhataPage> {
                                             children: [
                                               Text(c.name, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
                                               if (c.phone != null)
-                                                Text(c.phone!, style: Theme.of(context).textTheme.bodySmall),
+                                                Text(
+                                                  reminded ? '${c.phone!} • Reminded today ✅' : c.phone!,
+                                                  style: Theme.of(context).textTheme.bodySmall,
+                                                ),
                                             ],
                                           ),
                                         ),
@@ -343,19 +373,19 @@ class _KhataPageState extends ConsumerState<KhataPage> {
                                           IconButton(
                                             constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
                                             tooltip: l10n.tr('khata_remind'),
-                                            icon: const Icon(Icons.chat_rounded, color: DesignTokens.whatsApp),
-                                            onPressed: () {
-                                              final msg = WhatsAppShareHelper.buildKhataReminderMessage(
+                                            icon: Icon(
+                                              reminded ? Icons.mark_chat_read_rounded : Icons.chat_rounded,
+                                              color: DesignTokens.whatsApp,
+                                            ),
+                                            onPressed: () async {
+                                              await WhatsAppShareHelper.launchKhataReminder(
                                                 businessName: session.businessName,
                                                 customerName: c.name,
                                                 balanceDue: c.outstandingBalance,
+                                                customerPhone: c.phone,
                                                 upiVpa: session.upiVpa,
                                               );
-                                              final url = WhatsAppShareHelper.buildWhatsAppUrl(
-                                                phone: c.phone ?? '',
-                                                message: msg,
-                                              );
-                                              launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+                                              if (mounted) setState(() => _remindedIds.add(c.id));
                                             },
                                           ),
                                         ElevatedButton(
@@ -367,7 +397,8 @@ class _KhataPageState extends ConsumerState<KhataPage> {
                                   ),
                                 );
                               },
-                            ))
+                            );
+                        })()
                       : (_suppliers.isEmpty
                           ? const EmptyStateView(
                               icon: Icons.local_shipping_outlined,

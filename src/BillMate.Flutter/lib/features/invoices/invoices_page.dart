@@ -1,13 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:url_launcher/url_launcher.dart';
 import '../../core/constants/design_tokens.dart';
 import '../../core/localization/app_localizations.dart';
+import '../../core/network/api_error.dart';
 import '../../core/network/billmate_api.dart';
 import '../../core/network/models.dart';
 import '../../core/network/session_state.dart';
 import '../../core/utils/indian_retail_helpers.dart';
+import '../../shared/theme/app_theme.dart';
+import '../../shared/widgets/app_animations.dart';
+import '../../shared/widgets/saas_components.dart';
 import '../../shared/widgets/state_views.dart';
 
 class InvoicesPage extends ConsumerStatefulWidget {
@@ -57,10 +60,11 @@ class _InvoicesPageState extends ConsumerState<InvoicesPage> {
           _loading = false;
         });
       }
-    } catch (_) {
+    } catch (e) {
       if (mounted) {
+        final isHindi = ref.read(localeProvider).languageCode == 'hi';
         setState(() {
-          _error = 'Could not load bills.';
+          _error = ApiErrorMapper.message(e, isHindi: isHindi);
           _loading = false;
         });
       }
@@ -81,7 +85,7 @@ class _InvoicesPageState extends ConsumerState<InvoicesPage> {
       showModalBottomSheet<void>(
         context: context,
         isScrollControlled: true,
-        backgroundColor: DesignTokens.surfaceCard,
+        backgroundColor: context.bm.surfaceCard,
         builder: (ctx) => SizedBox(
           height: MediaQuery.sizeOf(ctx).height * 0.8,
           child: _buildDetailPane(context),
@@ -111,11 +115,19 @@ class _InvoicesPageState extends ConsumerState<InvoicesPage> {
       ),
     );
     if (confirmed == true) {
-      await ref.read(billMateApiProvider).cancelInvoice(
-            id,
-            reasonCtrl.text.trim().isEmpty ? 'Cancelled by shop' : reasonCtrl.text.trim(),
-          );
-      await _load();
+      try {
+        await ref.read(billMateApiProvider).cancelInvoice(
+              id,
+              reasonCtrl.text.trim().isEmpty ? 'Cancelled by shop' : reasonCtrl.text.trim(),
+            );
+        if (mounted) AppToast.showSuccess(context, 'Bill cancelled.');
+        await _load();
+      } catch (e) {
+        if (mounted) {
+          final isHindi = ref.read(localeProvider).languageCode == 'hi';
+          AppToast.showError(context, ApiErrorMapper.message(e, isHindi: isHindi));
+        }
+      }
     }
   }
 
@@ -123,6 +135,8 @@ class _InvoicesPageState extends ConsumerState<InvoicesPage> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations(ref.watch(localeProvider));
     final isDesktop = MediaQuery.sizeOf(context).width >= 900;
+    final bm = context.bm;
+    final primary = Theme.of(context).colorScheme.primary;
     final filtered = _bills.where((b) {
       if (_search.isEmpty) return true;
       final q = _search.toLowerCase();
@@ -131,45 +145,64 @@ class _InvoicesPageState extends ConsumerState<InvoicesPage> {
     }).toList();
 
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-          child: Wrap(
-            spacing: 10,
-            runSpacing: 10,
-            crossAxisAlignment: WrapCrossAlignment.center,
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              SizedBox(
-                width: 280,
-                child: TextField(
-                  decoration: InputDecoration(
-                    hintText: l10n.tr('inv_search'),
-                    prefixIcon: const Icon(Icons.search_rounded),
+              SaasPageHeader(
+                title: l10n.tr('nav_invoices'),
+                subtitle: '${filtered.length} bills in $_range',
+                actions: [
+                  ElevatedButton.icon(
+                    onPressed: () => context.go('/pos'),
+                    icon: const Icon(Icons.add_rounded, size: 18),
+                    label: Text(l10n.tr('dash_new_bill')),
                   ),
-                  onChanged: (v) => setState(() => _search = v),
-                ),
+                ],
               ),
-              for (final r in ['Today', 'Week', 'Month'])
-                ChoiceChip(
-                  selected: _range == r,
-                  label: Text(r),
-                  onSelected: (_) {
-                    setState(() => _range = r);
-                    _load();
-                  },
-                ),
-              for (final s in [null, 'Paid', 'Partial', 'Cancelled'])
-                ChoiceChip(
-                  selected: _statusFilter == s,
-                  label: Text(s ?? 'All Status'),
-                  onSelected: (_) {
-                    setState(() => _statusFilter = s);
-                    _load();
-                  },
-                ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  SizedBox(
+                    width: 280,
+                    child: TextField(
+                      decoration: InputDecoration(
+                        hintText: l10n.tr('inv_search'),
+                        prefixIcon: const Icon(Icons.search_rounded, size: 19),
+                      ),
+                      onChanged: (v) => setState(() => _search = v),
+                    ),
+                  ),
+                  for (final r in ['Today', 'Week', 'Month'])
+                    ChoiceChip(
+                      selected: _range == r,
+                      label: Text(r),
+                      onSelected: (_) {
+                        setState(() => _range = r);
+                        _load();
+                      },
+                    ),
+                  for (final s in [null, 'Paid', 'Partial', 'Cancelled'])
+                    ChoiceChip(
+                      selected: _statusFilter == s,
+                      label: Text(s ?? 'All Status'),
+                      onSelected: (_) {
+                        setState(() => _statusFilter = s);
+                        _load();
+                      },
+                    ),
+                ],
+              ),
             ],
           ),
         ),
+        Divider(height: 1, color: bm.borderSubtle),
         Expanded(
           child: _loading
               ? const Padding(padding: EdgeInsets.all(16), child: SkeletonListView())
@@ -201,20 +234,27 @@ class _InvoicesPageState extends ConsumerState<InvoicesPage> {
                                       ? DesignTokens.dangerBg
                                       : (b.balanceDue > 0 ? DesignTokens.warningBg : DesignTokens.successBg);
 
-                                  return Card(
-                                    color: selected ? DesignTokens.brandPrimarySoft : DesignTokens.surfaceCard,
+                                  return SaasCard(
+                                    backgroundColor: selected ? bm.primarySoft : bm.surfaceCard,
+                                    borderColor: selected ? primary : bm.borderSubtle,
                                     child: ListTile(
                                       minTileHeight: 64,
                                       title: Text(
                                         b.invoiceNumber,
-                                        style: const TextStyle(fontWeight: FontWeight.w700),
+                                        style: TextStyle(fontWeight: FontWeight.w600, color: bm.textPrimary),
                                       ),
-                                      subtitle: Text(b.customerName ?? 'Walk-in Customer'),
+                                      subtitle: Text(
+                                        b.customerName ?? 'Walk-in Customer',
+                                        style: TextStyle(color: bm.textSecondary),
+                                      ),
                                       trailing: Column(
                                         mainAxisAlignment: MainAxisAlignment.center,
                                         crossAxisAlignment: CrossAxisAlignment.end,
                                         children: [
-                                          Text(formatInr(b.grandTotal), style: tabularMoneyStyle),
+                                          Text(
+                                            formatInr(b.grandTotal),
+                                            style: tabularMoneyStyle.copyWith(color: bm.textPrimary),
+                                          ),
                                           const SizedBox(height: 4),
                                           StatusPill(label: b.status, color: color, backgroundColor: bg),
                                         ],
@@ -229,9 +269,9 @@ class _InvoicesPageState extends ConsumerState<InvoicesPage> {
                               Expanded(
                                 flex: 3,
                                 child: Container(
-                                  decoration: const BoxDecoration(
-                                    color: DesignTokens.surfaceCard,
-                                    border: Border(left: BorderSide(color: DesignTokens.borderSubtle)),
+                                  decoration: BoxDecoration(
+                                    color: bm.surfaceCard,
+                                    border: Border(left: BorderSide(color: bm.borderSubtle)),
                                   ),
                                   child: _buildDetailPane(context),
                                 ),
@@ -285,7 +325,7 @@ class _InvoicesPageState extends ConsumerState<InvoicesPage> {
                 itemBuilder: (_) => [
                   if (summary.invoiceType == 'Quotation')
                     const PopupMenuItem(value: 'convert', child: Text('Convert to Tax Bill')),
-                  if (summary.status != 'Cancelled')
+                  if (summary.status != 'Cancelled' && session.isManagerOrOwner)
                     const PopupMenuItem(
                       value: 'cancel',
                       child: Text('Cancel Bill', style: TextStyle(color: DesignTokens.danger)),
@@ -301,20 +341,14 @@ class _InvoicesPageState extends ConsumerState<InvoicesPage> {
             children: [
               ElevatedButton.icon(
                 style: ElevatedButton.styleFrom(backgroundColor: DesignTokens.whatsApp),
-                onPressed: () {
-                  final msg = WhatsAppShareHelper.buildInvoiceMessage(
-                    businessName: session.businessName,
-                    invoiceNumber: summary.invoiceNumber,
-                    grandTotal: summary.grandTotal,
-                    balanceDue: summary.balanceDue,
-                    upiVpa: session.upiVpa,
-                  );
-                  final url = WhatsAppShareHelper.buildWhatsAppUrl(
-                    phone: summary.customerPhone ?? '',
-                    message: msg,
-                  );
-                  launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
-                },
+                onPressed: () => WhatsAppShareHelper.launchInvoiceShare(
+                  businessName: session.businessName,
+                  invoiceNumber: summary.invoiceNumber,
+                  grandTotal: summary.grandTotal,
+                  balanceDue: summary.balanceDue,
+                  customerPhone: summary.customerPhone,
+                  upiVpa: session.upiVpa,
+                ),
                 icon: const Icon(Icons.chat_rounded),
                 label: const Text('Share on WhatsApp'),
               ),

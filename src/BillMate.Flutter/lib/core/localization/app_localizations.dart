@@ -24,7 +24,7 @@ class AppLocalizations {
       'nav_stock': 'Stock',
       'nav_purchases': 'Purchases',
       'nav_reports': 'Reports & GST',
-      'nav_backup': 'Backup & Settings',
+      'nav_backup': 'Settings & Printer',
       'nav_more': 'More',
       'nav_switch_cashier': 'Switch Cashier',
 
@@ -131,7 +131,7 @@ class AppLocalizations {
       'nav_stock': 'स्टॉक',
       'nav_purchases': 'खरीद (Purchase)',
       'nav_reports': 'रिपोर्ट व जीएसटी',
-      'nav_backup': 'बैकअप व सेटिंग्स',
+      'nav_backup': 'सेटिंग्स व प्रिंटर',
       'nav_more': 'और देखें',
       'nav_switch_cashier': 'कैशियर बदलें',
 

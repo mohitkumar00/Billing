@@ -36,6 +36,20 @@ public sealed record GetExpensesQuery(
 
 public sealed record GetExpenseCategoriesQuery : IQuery<IReadOnlyList<ExpenseCategoryDto>>;
 
+[RequirePermission("settings.manage")]
+public sealed record CreateExpenseCategoryCommand(
+    string Name,
+    string? Description = null) : ICommand<ExpenseCategoryDto>;
+
+public sealed class CreateExpenseCategoryValidator : AbstractValidator<CreateExpenseCategoryCommand>
+{
+    public CreateExpenseCategoryValidator()
+    {
+        RuleFor(x => x.Name).NotEmpty().MaximumLength(100);
+        RuleFor(x => x.Description).MaximumLength(300);
+    }
+}
+
 public sealed class CreateExpenseValidator : AbstractValidator<CreateExpenseCommand>
 {
     public CreateExpenseValidator()
@@ -49,7 +63,8 @@ public sealed class CreateExpenseValidator : AbstractValidator<CreateExpenseComm
 internal sealed class ExpenseHandlers :
     IRequestHandler<CreateExpenseCommand, ExpenseDto>,
     IRequestHandler<GetExpensesQuery, IReadOnlyList<ExpenseDto>>,
-    IRequestHandler<GetExpenseCategoriesQuery, IReadOnlyList<ExpenseCategoryDto>>
+    IRequestHandler<GetExpenseCategoriesQuery, IReadOnlyList<ExpenseCategoryDto>>,
+    IRequestHandler<CreateExpenseCategoryCommand, ExpenseCategoryDto>
 {
     private readonly IApplicationDbContext _db;
     private readonly ICurrentUserService _currentUser;
@@ -139,5 +154,21 @@ internal sealed class ExpenseHandlers :
             .ToListAsync(ct);
 
         return list.Select(c => new ExpenseCategoryDto(c.Id, c.Name, c.Description)).ToList();
+    }
+
+    public async Task<ExpenseCategoryDto> Handle(CreateExpenseCategoryCommand request, CancellationToken ct)
+    {
+        var businessId = _currentUser.BusinessId ?? throw new UnauthorizedAppException("AUTH_003", "Missing business context.");
+        var trimmed = request.Name.Trim();
+        var existing = await _db.ExpenseCategories.AsNoTracking()
+            .FirstOrDefaultAsync(c => c.BusinessId == businessId && c.Name.ToLower() == trimmed.ToLower(), ct);
+        if (existing is not null)
+            return new ExpenseCategoryDto(existing.Id, existing.Name, existing.Description);
+
+        var created = ExpenseCategory.Create(businessId, trimmed, request.Description);
+        _db.ExpenseCategories.Add(created);
+        await _db.SaveChangesAsync(ct);
+
+        return new ExpenseCategoryDto(created.Id, created.Name, created.Description);
     }
 }

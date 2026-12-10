@@ -1,23 +1,55 @@
 import 'package:flutter/material.dart';
 
-/// Warm, light-first design tokens tailored for Tier 2 & Tier 3 Indian retail shops.
+/// Design tokens for BillMate POS (Light & Slate/Cobalt Dark surfaces).
 abstract final class DesignTokens {
-  // Surfaces
-  static const Color surfaceBase = Color(0xFFF5F7FA);
+  // Light Surfaces (Minimal SaaS: off-white canvas + crisp white cards & sidebar)
+  static const Color surfaceBase = Color(0xFFF8FAFC);
   static const Color surfaceCard = Color(0xFFFFFFFF);
   static const Color surfaceElevated = Color(0xFFFFFFFF);
-  static const Color surfaceMuted = Color(0xFFEEF2F6);
-  static const Color borderSubtle = Color(0xFFDCE3EC);
+  static const Color surfaceMuted = Color(0xFFF1F5F9);
+  static const Color surfaceSidebar = Color(0xFFFFFFFF);
+  static const Color borderSubtle = Color(0xFFE2E8F0);
+
+  // Dark Surfaces (optional toggle)
+  static const Color darkSurfaceBase = Color(0xFF09090B);
+  static const Color darkSurfaceCard = Color(0xFF111115);
+  static const Color darkSurfaceElevated = Color(0xFF18181D);
+  static const Color darkSurfaceMuted = Color(0xFF1F2028);
+  static const Color darkSurfaceSidebar = Color(0xFF0C0C0F);
+  static const Color darkBorderSubtle = Color(0xFF27272A);
 
   // Brand defaults (overridden at runtime via WhiteLabelConfig)
-  static const Color brandPrimaryDefault = Color(0xFF1D4ED8);
-  static const Color brandPrimarySoft = Color(0xFFEFF6FF);
-  static const Color brandAccentDefault = Color(0xFFEA580C);
+  static const Color brandPrimaryDefault = Color(0xFF4F46E5);
+  static const Color brandPrimarySoft = Color(0xFFEEF2FF);
+  static const Color brandPrimaryDarkSoft = Color(0xFF1E1B4B);
+  static const Color brandAccentDefault = Color(0xFF2563EB);
 
-  // Text (AAA high contrast on light backgrounds)
+  // Text (Dark navy/slate typography)
   static const Color textPrimary = Color(0xFF0F172A);
   static const Color textSecondary = Color(0xFF475569);
   static const Color textMuted = Color(0xFF64748B);
+
+  // Text (Dark mode)
+  static const Color darkTextPrimary = Color(0xFFF8FAFC);
+  static const Color darkTextSecondary = Color(0xFF94A3B8);
+  static const Color darkTextMuted = Color(0xFF64748B);
+
+  // Subtle hairline shadow (Minimal SaaS relies on 1px borders, not heavy shadows)
+  static const List<BoxShadow> cardShadow = [
+    BoxShadow(
+      color: Color(0x050F172A),
+      blurRadius: 6,
+      offset: Offset(0, 1),
+    ),
+  ];
+
+  static const List<BoxShadow> darkCardShadow = [
+    BoxShadow(
+      color: Color(0x22000000),
+      blurRadius: 8,
+      offset: Offset(0, 2),
+    ),
+  ];
 
   // Semantic status
   static const Color success = Color(0xFF15803D);

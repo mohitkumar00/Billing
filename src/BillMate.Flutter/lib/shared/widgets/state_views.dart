@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import '../../core/constants/design_tokens.dart';
+import '../theme/app_theme.dart';
+import 'app_animations.dart';
 
-/// Geometry-matched skeleton placeholder for Loading state (5 Mandatory UI States).
+/// Geometry-matched animated shimmer skeleton for Loading state (5 Mandatory UI States).
 class SkeletonListView extends StatelessWidget {
   final int itemCount;
   final double itemHeight;
@@ -14,57 +16,126 @@ class SkeletonListView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ListView.separated(
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      itemCount: itemCount,
-      separatorBuilder: (_, __) => const SizedBox(height: DesignTokens.spaceMD),
-      itemBuilder: (_, __) => Container(
-        height: itemHeight,
-        decoration: BoxDecoration(
-          color: DesignTokens.surfaceCard,
-          borderRadius: BorderRadius.circular(DesignTokens.radiusCard),
-          border: Border.all(color: DesignTokens.borderSubtle),
+    final bm = context.bm;
+    return AnimatedShimmer(
+      child: ListView.separated(
+        shrinkWrap: true,
+        physics: const NeverScrollableScrollPhysics(),
+        itemCount: itemCount,
+        separatorBuilder: (_, __) => const SizedBox(height: DesignTokens.spaceMD),
+        itemBuilder: (_, __) => Container(
+          height: itemHeight,
+          decoration: BoxDecoration(
+            color: bm.surfaceCard,
+            borderRadius: BorderRadius.circular(DesignTokens.radiusCard),
+            border: Border.all(color: bm.borderSubtle),
+          ),
+          padding: const EdgeInsets.all(DesignTokens.spaceLG),
+          child: Row(
+            children: [
+              Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: bm.surfaceMuted,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              ),
+              const SizedBox(width: DesignTokens.spaceMD),
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Container(
+                      height: 14,
+                      width: 160,
+                      decoration: BoxDecoration(
+                        color: bm.surfaceMuted,
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Container(
+                      height: 11,
+                      width: 100,
+                      decoration: BoxDecoration(
+                        color: bm.surfaceMuted,
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
-        padding: const EdgeInsets.all(DesignTokens.spaceLG),
-        child: Row(
-          children: [
-            Container(
-              width: 44,
-              height: 44,
-              decoration: BoxDecoration(
-                color: DesignTokens.surfaceMuted,
-                borderRadius: BorderRadius.circular(10),
+      ),
+    );
+  }
+}
+
+/// Geometry-matched animated skeleton grid for Dashboard KPI cards.
+class SkeletonKpiGrid extends StatelessWidget {
+  const SkeletonKpiGrid({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final bm = context.bm;
+    return AnimatedShimmer(
+      child: LayoutBuilder(
+        builder: (_, c) {
+          final cols = c.maxWidth >= 900 ? 4 : 2;
+          return GridView.count(
+            crossAxisCount: cols,
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            mainAxisSpacing: DesignTokens.spaceMD,
+            crossAxisSpacing: DesignTokens.spaceMD,
+            childAspectRatio: cols == 4 ? 1.85 : 1.55,
+            children: List.generate(
+              4,
+              (_) => Container(
+                decoration: BoxDecoration(
+                  color: bm.surfaceCard,
+                  borderRadius: BorderRadius.circular(DesignTokens.radiusCard),
+                  border: Border.all(color: bm.borderSubtle),
+                ),
+                padding: const EdgeInsets.all(DesignTokens.spaceLG),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Container(
+                      height: 12,
+                      width: 90,
+                      decoration: BoxDecoration(
+                        color: bm.surfaceMuted,
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                    ),
+                    Container(
+                      height: 22,
+                      width: 120,
+                      decoration: BoxDecoration(
+                        color: bm.surfaceMuted,
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                    ),
+                    Container(
+                      height: 10,
+                      width: 70,
+                      decoration: BoxDecoration(
+                        color: bm.surfaceMuted,
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
-            const SizedBox(width: DesignTokens.spaceMD),
-            Expanded(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Container(
-                    height: 14,
-                    width: 160,
-                    decoration: BoxDecoration(
-                      color: DesignTokens.surfaceMuted,
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Container(
-                    height: 11,
-                    width: 100,
-                    decoration: BoxDecoration(
-                      color: DesignTokens.surfaceMuted,
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
+          );
+        },
       ),
     );
   }
@@ -89,29 +160,44 @@ class EmptyStateView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final bm = context.bm;
+    final primary = Theme.of(context).colorScheme.primary;
     return Center(
       child: Container(
         constraints: const BoxConstraints(maxWidth: 420),
         padding: const EdgeInsets.all(DesignTokens.spaceXL),
         decoration: BoxDecoration(
-          color: DesignTokens.surfaceCard,
+          color: bm.surfaceCard,
           borderRadius: BorderRadius.circular(DesignTokens.radiusCard),
-          border: Border.all(
-            color: DesignTokens.borderSubtle,
-            width: 1.5,
-          ),
+          border: Border.all(color: bm.borderSubtle),
+          boxShadow: bm.cardShadow,
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             Container(
-              width: 60,
-              height: 60,
+              width: 72,
+              height: 72,
               decoration: BoxDecoration(
-                color: DesignTokens.brandPrimarySoft,
-                borderRadius: BorderRadius.circular(16),
+                shape: BoxShape.circle,
+                gradient: RadialGradient(
+                  colors: [
+                    primary.withValues(alpha: 0.16),
+                    primary.withValues(alpha: 0.04),
+                  ],
+                ),
               ),
-              child: Icon(icon, size: 30, color: Theme.of(context).colorScheme.primary),
+              child: Center(
+                child: Container(
+                  width: 52,
+                  height: 52,
+                  decoration: BoxDecoration(
+                    color: bm.primarySoft,
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: Icon(icon, size: 28, color: primary),
+                ),
+              ),
             ),
             const SizedBox(height: DesignTokens.spaceLG),
             Text(
@@ -157,14 +243,16 @@ class ErrorStateView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final bm = context.bm;
     return Center(
       child: Container(
         constraints: const BoxConstraints(maxWidth: 440),
         padding: const EdgeInsets.all(DesignTokens.spaceXL),
         decoration: BoxDecoration(
-          color: DesignTokens.surfaceCard,
+          color: bm.surfaceCard,
           borderRadius: BorderRadius.circular(DesignTokens.radiusCard),
           border: Border.all(color: DesignTokens.danger.withValues(alpha: 0.35)),
+          boxShadow: bm.cardShadow,
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,

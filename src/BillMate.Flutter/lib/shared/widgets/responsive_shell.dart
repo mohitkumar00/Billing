@@ -5,6 +5,7 @@ import '../../core/constants/design_tokens.dart';
 import '../../core/localization/app_localizations.dart';
 import '../../core/network/session_state.dart';
 import '../../core/offline/offline_sync_coordinator.dart';
+import '../theme/app_theme.dart';
 import 'barcode_wedge_listener.dart';
 import 'command_palette_dialog.dart';
 import 'state_views.dart';
@@ -84,6 +85,23 @@ class ResponsiveShell extends ConsumerWidget {
     final l10n = AppLocalizations(locale);
     final session = ref.watch(sessionProvider);
     final sync = ref.watch(syncStatusProvider);
+    final desktopNav = session.isCashierOnly
+        ? _primaryDesktopNav
+            .where((i) => i.route != '/reports' && i.route != '/purchases')
+            .toList()
+        : _primaryDesktopNav;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bm = context.bm;
+    final visibleNav = session.isCashierOnly
+        ? _primaryDesktopNav
+            .where((i) => const {'/pos', '/invoices', '/khata', '/inventory'}.contains(i.route))
+            .toList()
+        : _primaryDesktopNav;
+
+    void toggleTheme() {
+      ref.read(themeModeProvider.notifier).state =
+          isDark ? ThemeMode.light : ThemeMode.dark;
+    }
 
     return BarcodeWedgeListener(
       onCommandPalette: () => showCommandPalette(context),
@@ -100,6 +118,8 @@ class ResponsiveShell extends ConsumerWidget {
               session: session,
               sync: sync,
               currentLocation: currentLocation,
+              isDark: isDark,
+              onToggleTheme: toggleTheme,
               onToggleLanguage: () => ref.read(localeProvider.notifier).toggle(),
               onSyncTap: () => ref.read(syncStatusProvider.notifier).flushPending(),
               onSwitchCashier: () {
@@ -111,7 +131,7 @@ class ResponsiveShell extends ConsumerWidget {
           }
 
           return Scaffold(
-            backgroundColor: DesignTokens.surfaceBase,
+            backgroundColor: bm.surfaceBase,
             body: Row(
               children: [
                 if (isDesktop)
@@ -119,7 +139,7 @@ class ResponsiveShell extends ConsumerWidget {
                     l10n: l10n,
                     session: session,
                     currentLocation: currentLocation,
-                    items: _primaryDesktopNav,
+                    items: visibleNav,
                     onSwitchCashier: () {
                       ref.read(sessionProvider.notifier).lockPin();
                       context.go('/pin');
@@ -128,8 +148,9 @@ class ResponsiveShell extends ConsumerWidget {
                 else if (isTablet)
                   _TabletRail(
                     l10n: l10n,
+                    showSettings: session.isManagerOrOwner,
                     currentLocation: currentLocation,
-                    items: _primaryDesktopNav,
+                    items: visibleNav,
                   ),
                 Expanded(
                   child: Column(
@@ -139,6 +160,8 @@ class ResponsiveShell extends ConsumerWidget {
                         session: session,
                         sync: sync,
                         showSearchPill: true,
+                        isDark: isDark,
+                        onToggleTheme: toggleTheme,
                         onToggleLanguage: () =>
                             ref.read(localeProvider.notifier).toggle(),
                         onSyncTap: () =>
@@ -179,11 +202,12 @@ class _DesktopSidebar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final primary = Theme.of(context).colorScheme.primary;
+    final bm = context.bm;
     return Container(
       width: 228,
-      decoration: const BoxDecoration(
-        color: DesignTokens.surfaceCard,
-        border: Border(right: BorderSide(color: DesignTokens.borderSubtle)),
+      decoration: BoxDecoration(
+        color: bm.surfaceSidebar,
+        border: Border(right: BorderSide(color: bm.borderSubtle)),
       ),
       child: Column(
         children: [
@@ -197,10 +221,21 @@ class _DesktopSidebar extends StatelessWidget {
                   width: 34,
                   height: 34,
                   decoration: BoxDecoration(
-                    color: primary,
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [primary, primary.withValues(alpha: 0.8)],
+                    ),
                     borderRadius: BorderRadius.circular(10),
+                    boxShadow: [
+                      BoxShadow(
+                        color: primary.withValues(alpha: 0.25),
+                        blurRadius: 8,
+                        offset: const Offset(0, 2),
+                      ),
+                    ],
                   ),
-                  child: const Icon(Icons.storefront_rounded, color: Colors.white, size: 20),
+                  child: const Icon(Icons.storefront_rounded, color: Colors.white, size: 19),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
@@ -208,17 +243,18 @@ class _DesktopSidebar extends StatelessWidget {
                     session.businessName,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontWeight: FontWeight.w700,
                       fontSize: 15,
-                      color: DesignTokens.textPrimary,
+                      letterSpacing: -0.2,
+                      color: bm.textPrimary,
                     ),
                   ),
                 ),
               ],
             ),
           ),
-          const Divider(height: 1),
+          Divider(height: 1, color: bm.borderSubtle),
           Expanded(
             child: ListView(
               padding: const EdgeInsets.all(DesignTokens.spaceSM),
@@ -235,17 +271,18 @@ class _DesktopSidebar extends StatelessWidget {
               ],
             ),
           ),
-          const Divider(height: 1),
+          Divider(height: 1, color: bm.borderSubtle),
           Padding(
             padding: const EdgeInsets.all(DesignTokens.spaceSM),
             child: Column(
               children: [
-                _SidebarTile(
-                  icon: Icons.settings_outlined,
-                  label: l10n.tr('nav_backup'),
-                  selected: currentLocation.startsWith('/backup'),
-                  onTap: () => context.go('/backup'),
-                ),
+                if (session.isManagerOrOwner)
+                  _SidebarTile(
+                    icon: Icons.settings_outlined,
+                    label: l10n.tr('nav_backup'),
+                    selected: currentLocation.startsWith('/backup'),
+                    onTap: () => context.go('/backup'),
+                  ),
                 _SidebarTile(
                   icon: Icons.swap_horiz_rounded,
                   label: l10n.tr('nav_switch_cashier'),
@@ -277,34 +314,45 @@ class _SidebarTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final primary = Theme.of(context).colorScheme.primary;
+    final bm = context.bm;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 2),
       child: Material(
-        color: selected ? DesignTokens.brandPrimarySoft : Colors.transparent,
-        borderRadius: BorderRadius.circular(10),
+        color: selected ? bm.primarySoft : Colors.transparent,
+        borderRadius: BorderRadius.circular(8),
         child: InkWell(
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: BorderRadius.circular(8),
           onTap: onTap,
           child: Container(
-            constraints: const BoxConstraints(minHeight: DesignTokens.minTouchTarget),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            constraints: const BoxConstraints(minHeight: 44),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
             child: Row(
               children: [
+                AnimatedContainer(
+                  duration: const Duration(milliseconds: 160),
+                  width: 3,
+                  height: selected ? 18 : 0,
+                  margin: const EdgeInsets.only(right: 9),
+                  decoration: BoxDecoration(
+                    color: selected ? primary : Colors.transparent,
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                ),
                 Icon(
                   icon,
-                  size: 20,
-                  color: selected ? primary : DesignTokens.textSecondary,
+                  size: 19,
+                  color: selected ? primary : bm.textSecondary,
                 ),
-                const SizedBox(width: 12),
+                const SizedBox(width: 10),
                 Expanded(
                   child: Text(
                     label,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                      color: selected ? primary : DesignTokens.textPrimary,
+                      fontSize: 13.5,
+                      fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                      color: selected ? primary : bm.textPrimary,
                     ),
                   ),
                 ),
@@ -319,11 +367,13 @@ class _SidebarTile extends StatelessWidget {
 
 class _TabletRail extends StatelessWidget {
   final AppLocalizations l10n;
+  final bool showSettings;
   final String currentLocation;
   final List<_NavItem> items;
 
   const _TabletRail({
     required this.l10n,
+    required this.showSettings,
     required this.currentLocation,
     required this.items,
   });
@@ -331,8 +381,15 @@ class _TabletRail extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final idx = items.indexWhere((i) => currentLocation.startsWith(i.route));
+    final bm = context.bm;
+    final primary = Theme.of(context).colorScheme.primary;
     return NavigationRail(
-      backgroundColor: DesignTokens.surfaceCard,
+      backgroundColor: bm.surfaceSidebar,
+      indicatorColor: bm.primarySoft,
+      selectedIconTheme: IconThemeData(color: primary),
+      unselectedIconTheme: IconThemeData(color: bm.textSecondary),
+      selectedLabelTextStyle: TextStyle(color: primary, fontWeight: FontWeight.w600, fontSize: 12),
+      unselectedLabelTextStyle: TextStyle(color: bm.textSecondary, fontSize: 12),
       selectedIndex: idx < 0 ? 0 : idx,
       labelType: NavigationRailLabelType.all,
       onDestinationSelected: (i) => context.go(items[i].route),
@@ -344,19 +401,21 @@ class _TabletRail extends StatelessWidget {
             label: Text(l10n.tr(item.labelKey), maxLines: 1, overflow: TextOverflow.ellipsis),
           ),
       ],
-      trailing: Expanded(
-        child: Align(
-          alignment: Alignment.bottomCenter,
-          child: Padding(
-            padding: const EdgeInsets.only(bottom: 12),
-            child: IconButton(
-              tooltip: l10n.tr('nav_backup'),
-              icon: const Icon(Icons.settings_outlined),
-              onPressed: () => context.go('/backup'),
-            ),
-          ),
-        ),
-      ),
+      trailing: showSettings
+          ? Expanded(
+              child: Align(
+                alignment: Alignment.bottomCenter,
+                child: Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: IconButton(
+                    tooltip: l10n.tr('nav_backup'),
+                    icon: const Icon(Icons.settings_outlined),
+                    onPressed: () => context.go('/backup'),
+                  ),
+                ),
+              ),
+            )
+          : null,
     );
   }
 }
@@ -366,6 +425,8 @@ class _TopUtilityBar extends StatelessWidget {
   final SessionState session;
   final SyncStatusState sync;
   final bool showSearchPill;
+  final bool isDark;
+  final VoidCallback onToggleTheme;
   final VoidCallback onToggleLanguage;
   final VoidCallback onSyncTap;
   final VoidCallback onSwitchCashier;
@@ -375,6 +436,8 @@ class _TopUtilityBar extends StatelessWidget {
     required this.session,
     required this.sync,
     required this.showSearchPill,
+    required this.isDark,
+    required this.onToggleTheme,
     required this.onToggleLanguage,
     required this.onSyncTap,
     required this.onSwitchCashier,
@@ -382,6 +445,7 @@ class _TopUtilityBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final bm = context.bm;
     final syncInfo = switch (sync.health) {
       SyncHealth.synced => (
           l10n.tr('sync_synced'),
@@ -406,9 +470,9 @@ class _TopUtilityBar extends StatelessWidget {
     return Container(
       height: 60,
       padding: const EdgeInsets.symmetric(horizontal: DesignTokens.spaceLG),
-      decoration: const BoxDecoration(
-        color: DesignTokens.surfaceCard,
-        border: Border(bottom: BorderSide(color: DesignTokens.borderSubtle)),
+      decoration: BoxDecoration(
+        color: bm.surfaceCard,
+        border: Border(bottom: BorderSide(color: bm.borderSubtle)),
       ),
       child: Row(
         children: [
@@ -420,23 +484,39 @@ class _TopUtilityBar extends StatelessWidget {
                   borderRadius: BorderRadius.circular(DesignTokens.radiusPill),
                   onTap: () => showCommandPalette(context),
                   child: Container(
-                    constraints: const BoxConstraints(maxWidth: 360, minHeight: 42),
-                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    constraints: const BoxConstraints(maxWidth: 360, minHeight: 40),
+                    padding: const EdgeInsets.only(left: 14, right: 8),
                     decoration: BoxDecoration(
-                      color: DesignTokens.surfaceMuted,
+                      color: bm.surfaceMuted,
                       borderRadius: BorderRadius.circular(DesignTokens.radiusPill),
-                      border: Border.all(color: DesignTokens.borderSubtle),
+                      border: Border.all(color: bm.borderSubtle),
                     ),
-                    child: const Row(
+                    child: Row(
                       children: [
-                        Icon(Icons.search_rounded, size: 18, color: DesignTokens.textMuted),
-                        SizedBox(width: 8),
+                        Icon(Icons.search_rounded, size: 18, color: bm.textMuted),
+                        const SizedBox(width: 8),
                         Expanded(
                           child: Text(
-                            'Jump to screen or action... (Ctrl+K)',
+                            'Jump to screen or action...',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontSize: 13, color: DesignTokens.textMuted),
+                            style: TextStyle(fontSize: 13, color: bm.textMuted),
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: bm.surfaceCard,
+                            borderRadius: BorderRadius.circular(6),
+                            border: Border.all(color: bm.borderSubtle),
+                          ),
+                          child: Text(
+                            'Ctrl+K',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: bm.textSecondary,
+                            ),
                           ),
                         ),
                       ],
@@ -451,9 +531,35 @@ class _TopUtilityBar extends StatelessWidget {
                 session.businessName,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
+                style: TextStyle(
+                  fontWeight: FontWeight.w700,
+                  fontSize: 16,
+                  color: bm.textPrimary,
+                ),
               ),
             ),
+          const SizedBox(width: 8),
+          Tooltip(
+            message: isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode',
+            child: InkWell(
+              borderRadius: BorderRadius.circular(DesignTokens.radiusPill),
+              onTap: onToggleTheme,
+              child: Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: bm.surfaceMuted,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: bm.borderSubtle),
+                ),
+                child: Icon(
+                  isDark ? Icons.light_mode_rounded : Icons.dark_mode_outlined,
+                  size: 18,
+                  color: bm.textPrimary,
+                ),
+              ),
+            ),
+          ),
           const SizedBox(width: 8),
           InkWell(
             borderRadius: BorderRadius.circular(DesignTokens.radiusPill),
@@ -462,18 +568,22 @@ class _TopUtilityBar extends StatelessWidget {
               constraints: const BoxConstraints(minHeight: 40),
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
               decoration: BoxDecoration(
-                color: DesignTokens.surfaceMuted,
+                color: bm.surfaceMuted,
                 borderRadius: BorderRadius.circular(DesignTokens.radiusPill),
-                border: Border.all(color: DesignTokens.borderSubtle),
+                border: Border.all(color: bm.borderSubtle),
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Icon(Icons.translate_rounded, size: 16, color: DesignTokens.textPrimary),
+                  Icon(Icons.translate_rounded, size: 16, color: bm.textPrimary),
                   const SizedBox(width: 6),
                   Text(
                     l10n.isHindi ? 'हिं | EN' : 'EN | हिं',
-                    style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12),
+                    style: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      fontSize: 12,
+                      color: bm.textPrimary,
+                    ),
                   ),
                 ],
               ),
@@ -497,8 +607,8 @@ class _TopUtilityBar extends StatelessWidget {
               onTap: onSwitchCashier,
               child: StatusPill(
                 label: '${session.fullName ?? 'Cashier'} • ${session.role ?? 'Staff'}',
-                color: DesignTokens.textPrimary,
-                backgroundColor: DesignTokens.surfaceMuted,
+                color: bm.textPrimary,
+                backgroundColor: bm.surfaceMuted,
                 icon: Icons.person_outline_rounded,
               ),
             ),
@@ -515,6 +625,8 @@ class _MobileScaffold extends StatelessWidget {
   final SessionState session;
   final SyncStatusState sync;
   final String currentLocation;
+  final bool isDark;
+  final VoidCallback onToggleTheme;
   final VoidCallback onToggleLanguage;
   final VoidCallback onSyncTap;
   final VoidCallback onSwitchCashier;
@@ -525,18 +637,23 @@ class _MobileScaffold extends StatelessWidget {
     required this.session,
     required this.sync,
     required this.currentLocation,
+    required this.isDark,
+    required this.onToggleTheme,
     required this.onToggleLanguage,
     required this.onSyncTap,
     required this.onSwitchCashier,
   });
 
   static const _mobileTabs = ['/dashboard', '/pos', '/khata', '/inventory'];
+  static const _cashierMobileTabs = ['/pos', '/invoices', '/khata', '/inventory'];
 
   @override
   Widget build(BuildContext context) {
-    final idx = _mobileTabs.indexWhere((r) => currentLocation.startsWith(r));
+    final tabs = session.isCashierOnly ? _cashierMobileTabs : _mobileTabs;
+    final idx = tabs.indexWhere((r) => currentLocation.startsWith(r));
+    final bm = context.bm;
     return Scaffold(
-      backgroundColor: DesignTokens.surfaceBase,
+      backgroundColor: bm.surfaceBase,
       body: SafeArea(
         child: Column(
           children: [
@@ -545,6 +662,8 @@ class _MobileScaffold extends StatelessWidget {
               session: session,
               sync: sync,
               showSearchPill: false,
+              isDark: isDark,
+              onToggleTheme: onToggleTheme,
               onToggleLanguage: onToggleLanguage,
               onSyncTap: onSyncTap,
               onSwitchCashier: onSwitchCashier,
@@ -555,27 +674,40 @@ class _MobileScaffold extends StatelessWidget {
       ),
       bottomNavigationBar: NavigationBar(
         height: 68,
-        backgroundColor: DesignTokens.surfaceCard,
-        indicatorColor: DesignTokens.brandPrimarySoft,
+        backgroundColor: bm.surfaceCard,
+        indicatorColor: bm.primarySoft,
         selectedIndex: idx < 0 ? 4 : idx,
         onDestinationSelected: (i) {
           if (i < 4) {
-            context.go(_mobileTabs[i]);
+            context.go(tabs[i]);
           } else {
             _showMoreSheet(context);
           }
         },
         destinations: [
-          NavigationDestination(
-            icon: const Icon(Icons.home_outlined),
-            selectedIcon: const Icon(Icons.home_rounded),
-            label: l10n.tr('nav_home'),
-          ),
-          NavigationDestination(
-            icon: const Icon(Icons.point_of_sale_outlined),
-            selectedIcon: const Icon(Icons.point_of_sale_rounded),
-            label: l10n.tr('nav_pos'),
-          ),
+          if (session.isCashierOnly) ...[
+            NavigationDestination(
+              icon: const Icon(Icons.point_of_sale_outlined),
+              selectedIcon: const Icon(Icons.point_of_sale_rounded),
+              label: l10n.tr('nav_pos'),
+            ),
+            NavigationDestination(
+              icon: const Icon(Icons.receipt_long_outlined),
+              selectedIcon: const Icon(Icons.receipt_long_rounded),
+              label: l10n.tr('nav_invoices'),
+            ),
+          ] else ...[
+            NavigationDestination(
+              icon: const Icon(Icons.home_outlined),
+              selectedIcon: const Icon(Icons.home_rounded),
+              label: l10n.tr('nav_home'),
+            ),
+            NavigationDestination(
+              icon: const Icon(Icons.point_of_sale_outlined),
+              selectedIcon: const Icon(Icons.point_of_sale_rounded),
+              label: l10n.tr('nav_pos'),
+            ),
+          ],
           NavigationDestination(
             icon: const Icon(Icons.menu_book_outlined),
             selectedIcon: const Icon(Icons.menu_book_rounded),
@@ -596,9 +728,10 @@ class _MobileScaffold extends StatelessWidget {
   }
 
   void _showMoreSheet(BuildContext context) {
+    final bm = context.bm;
     showModalBottomSheet<void>(
       context: context,
-      backgroundColor: DesignTokens.surfaceCard,
+      backgroundColor: bm.surfaceCard,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
@@ -609,38 +742,40 @@ class _MobileScaffold extends StatelessWidget {
             spacing: 12,
             runSpacing: 12,
             children: [
-              _MoreTile(
-                icon: Icons.receipt_long_rounded,
-                label: l10n.tr('nav_invoices'),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  context.go('/invoices');
-                },
-              ),
-              _MoreTile(
-                icon: Icons.shopping_bag_rounded,
-                label: l10n.tr('nav_purchases'),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  context.go('/purchases');
-                },
-              ),
-              _MoreTile(
-                icon: Icons.bar_chart_rounded,
-                label: l10n.tr('nav_reports'),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  context.go('/reports');
-                },
-              ),
-              _MoreTile(
-                icon: Icons.settings_rounded,
-                label: l10n.tr('nav_backup'),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  context.go('/backup');
-                },
-              ),
+              if (session.isManagerOrOwner) ...[
+                _MoreTile(
+                  icon: Icons.receipt_long_rounded,
+                  label: l10n.tr('nav_invoices'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    context.go('/invoices');
+                  },
+                ),
+                _MoreTile(
+                  icon: Icons.shopping_bag_rounded,
+                  label: l10n.tr('nav_purchases'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    context.go('/purchases');
+                  },
+                ),
+                _MoreTile(
+                  icon: Icons.bar_chart_rounded,
+                  label: l10n.tr('nav_reports'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    context.go('/reports');
+                  },
+                ),
+                _MoreTile(
+                  icon: Icons.settings_rounded,
+                  label: l10n.tr('nav_backup'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    context.go('/backup');
+                  },
+                ),
+              ],
               _MoreTile(
                 icon: Icons.swap_horiz_rounded,
                 label: l10n.tr('nav_switch_cashier'),
@@ -670,6 +805,7 @@ class _MoreTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final bm = context.bm;
     return SizedBox(
       width: 156,
       child: InkWell(
@@ -678,9 +814,9 @@ class _MoreTile extends StatelessWidget {
         child: Container(
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
-            color: DesignTokens.surfaceMuted,
+            color: bm.surfaceMuted,
             borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: DesignTokens.borderSubtle),
+            border: Border.all(color: bm.borderSubtle),
           ),
           child: Row(
             children: [

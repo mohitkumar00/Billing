@@ -1,24 +1,32 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:url_launcher/url_launcher.dart';
+import 'package:intl/intl.dart';
 import '../../core/constants/design_tokens.dart';
 import '../../core/localization/app_localizations.dart';
+import '../../core/network/api_error.dart';
 import '../../core/network/billmate_api.dart';
 import '../../core/network/session_state.dart';
 import '../../core/utils/indian_retail_helpers.dart';
+import '../../shared/theme/app_theme.dart';
+import '../../shared/widgets/app_animations.dart';
+import '../../shared/widgets/saas_components.dart';
 import '../../shared/widgets/state_views.dart';
 
 class ReportsPage extends ConsumerStatefulWidget {
-  const ReportsPage({super.key});
+  final int initialTab;
+  const ReportsPage({super.key, this.initialTab = 0});
 
   @override
   ConsumerState<ReportsPage> createState() => _ReportsPageState();
 }
 
 class _ReportsPageState extends ConsumerState<ReportsPage> {
-  int _tabIndex = 0;
+  late int _tabIndex = widget.initialTab;
   bool _loading = true;
   String? _error;
+  String _rangeMode = 'Month'; // Month, Year, 30d, Custom
+  DateTime? _customFrom;
+  DateTime? _customTo;
 
   Map<String, dynamic> _dayBook = const {};
   Map<String, dynamic> _gstr1 = const {};
@@ -27,10 +35,63 @@ class _ReportsPageState extends ConsumerState<ReportsPage> {
   List<dynamic> _categorySales = const [];
   List<dynamic> _deadStock = const [];
 
+  (DateTime, DateTime) _resolveRange() {
+    final now = DateTime.now();
+    switch (_rangeMode) {
+      case 'Year':
+        return (DateTime(now.year, 1, 1), now);
+      case '30d':
+        return (now.subtract(const Duration(days: 30)), now);
+      case 'Custom':
+        if (_customFrom != null && _customTo != null) {
+          return (
+            DateTime(_customFrom!.year, _customFrom!.month, _customFrom!.day),
+            DateTime(_customTo!.year, _customTo!.month, _customTo!.day, 23, 59, 59),
+          );
+        }
+        return (DateTime(now.year, now.month, 1), now);
+      default:
+        return (DateTime(now.year, now.month, 1), now);
+    }
+  }
+
+  String _rangeLabel() {
+    final (from, to) = _resolveRange();
+    final fmt = DateFormat('dd MMM yyyy');
+    return '${fmt.format(from)} – ${fmt.format(to)}';
+  }
+
+  Future<void> _pickCustomRange() async {
+    final (curFrom, curTo) = _resolveRange();
+    final picked = await showDateRangePicker(
+      context: context,
+      firstDate: DateTime(2020),
+      lastDate: DateTime.now().add(const Duration(days: 1)),
+      initialDateRange: DateTimeRange(start: curFrom, end: curTo),
+    );
+    if (picked != null) {
+      setState(() {
+        _rangeMode = 'Custom';
+        _customFrom = picked.start;
+        _customTo = picked.end;
+      });
+      _load();
+    }
+  }
+
   @override
   void initState() {
     super.initState();
     _load();
+  }
+
+  @override
+  void didUpdateWidget(covariant ReportsPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.initialTab != oldWidget.initialTab) {
+      setState(() => _tabIndex = widget.initialTab);
+      _load();
+    }
   }
 
   Future<void> _load() async {
@@ -40,31 +101,199 @@ class _ReportsPageState extends ConsumerState<ReportsPage> {
     });
     try {
       final api = ref.read(billMateApiProvider);
-      final now = DateTime.now();
-      final from = DateTime(now.year, now.month, 1);
+      final (from, to) = _resolveRange();
 
       switch (_tabIndex) {
         case 0:
           _dayBook = await api.getDayBook();
         case 1:
-          _gstr1 = await api.getGstr1(from, now);
+          _gstr1 = await api.getGstr1(from, to);
         case 2:
-          _gstr3b = await api.getGstr3b(from, now);
+          _gstr3b = await api.getGstr3b(from, to);
         case 3:
-          _expenses = await api.getExpenses();
+          _expenses = await api.getExpenses(from: from, to: to);
         case 4:
-          _categorySales = await api.getCategorySales(from, now);
+          _categorySales = await api.getCategorySales(from, to);
         case 5:
           _deadStock = await api.getDeadStock(days: 60);
       }
       if (mounted) setState(() => _loading = false);
-    } catch (_) {
+    } catch (e) {
       if (mounted) {
+        final isHindi = ref.read(localeProvider).languageCode == 'hi';
         setState(() {
-          _error = 'Could not load report.';
+          _error = ApiErrorMapper.message(e, isHindi: isHindi);
           _loading = false;
         });
       }
+    }
+  }
+
+  Future<void> _showAddExpenseSheet() async {
+    final api = ref.read(billMateApiProvider);
+    List<dynamic> categories = const [];
+    try {
+      categories = await api.getExpenseCategories();
+    } catch (e) {
+      if (mounted) {
+        final isHindi = ref.read(localeProvider).languageCode == 'hi';
+        AppToast.showError(context, ApiErrorMapper.message(e, isHindi: isHindi));
+      }
+      return;
+    }
+    if (!mounted) return;
+
+    String selectedCategoryId = categories.isNotEmpty
+        ? (categories.first['id'] ?? '').toString()
+        : '';
+    final amtCtrl = TextEditingController();
+    final descCtrl = TextEditingController();
+    String mode = 'Cash';
+    bool saving = false;
+
+    final saved = await showAppBottomSheet<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('Record Shop Expense', style: Theme.of(ctx).textTheme.titleMedium),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: DropdownButtonFormField<String>(
+                    value: selectedCategoryId.isEmpty ? null : selectedCategoryId,
+                    decoration: const InputDecoration(labelText: 'Expense Category *'),
+                    items: [
+                      for (final c in categories)
+                        DropdownMenuItem(
+                          value: (c['id'] ?? '').toString(),
+                          child: Text((c['name'] ?? 'Expense').toString()),
+                        ),
+                    ],
+                    onChanged: (v) {
+                      if (v != null) setModalState(() => selectedCategoryId = v);
+                    },
+                  ),
+                ),
+                const SizedBox(width: 8),
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    final catNameCtrl = TextEditingController();
+                    final created = await showDialog<Map<String, dynamic>>(
+                      context: ctx,
+                      builder: (dCtx) => AlertDialog(
+                        title: const Text('New Expense Category'),
+                        content: TextField(
+                          controller: catNameCtrl,
+                          autofocus: true,
+                          decoration: const InputDecoration(
+                            labelText: 'Category Name (e.g. Packaging, Tea)',
+                          ),
+                        ),
+                        actions: [
+                          TextButton(
+                            onPressed: () => Navigator.pop(dCtx),
+                            child: const Text('Cancel'),
+                          ),
+                          ElevatedButton(
+                            onPressed: () async {
+                              final name = catNameCtrl.text.trim();
+                              if (name.isEmpty) return;
+                              try {
+                                final res = await api.createExpenseCategory(name: name);
+                                if (dCtx.mounted) Navigator.pop(dCtx, res);
+                              } catch (e) {
+                                if (dCtx.mounted) {
+                                  AppToast.showError(dCtx, ApiErrorMapper.message(e));
+                                }
+                              }
+                            },
+                            child: const Text('Add'),
+                          ),
+                        ],
+                      ),
+                    );
+                    if (created != null && created['id'] != null) {
+                      final refreshed = await api.getExpenseCategories();
+                      setModalState(() {
+                        categories = refreshed;
+                        selectedCategoryId = created['id'].toString();
+                      });
+                    }
+                  },
+                  icon: const Icon(Icons.add_rounded, size: 17),
+                  label: const Text('Custom'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: amtCtrl,
+              autofocus: true,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(labelText: 'Amount (₹) *'),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: descCtrl,
+              decoration: const InputDecoration(labelText: 'Description (e.g. Electricity, Tea, Rent)'),
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              children: [
+                for (final m in ['Cash', 'UPI', 'BankTransfer'])
+                  ChoiceChip(
+                    selected: mode == m,
+                    label: Text(m),
+                    onSelected: (_) => setModalState(() => mode = m),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            SizedBox(
+              height: 50,
+              child: ElevatedButton.icon(
+                onPressed: saving
+                    ? null
+                    : () async {
+                        final amt = double.tryParse(amtCtrl.text.trim()) ?? 0;
+                        if (amt <= 0) {
+                          AppToast.showError(ctx, 'Please enter a valid expense amount.');
+                          return;
+                        }
+                        setModalState(() => saving = true);
+                        try {
+                          await api.createExpense({
+                            'expenseCategoryId': selectedCategoryId,
+                            'amount': amt,
+                            'paymentMode': mode,
+                            if (descCtrl.text.trim().isNotEmpty)
+                              'description': descCtrl.text.trim(),
+                          });
+                          if (ctx.mounted) Navigator.pop(ctx, true);
+                        } catch (e) {
+                          setModalState(() => saving = false);
+                          if (ctx.mounted) {
+                            final isHindi = ref.read(localeProvider).languageCode == 'hi';
+                            AppToast.showError(ctx, ApiErrorMapper.message(e, isHindi: isHindi));
+                          }
+                        }
+                      },
+                icon: const Icon(Icons.check_rounded),
+                label: Text(saving ? 'Saving...' : 'Save Expense'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (saved == true) {
+      if (mounted) AppToast.showSuccess(context, 'Expense recorded!');
+      _load();
     }
   }
 
@@ -82,13 +311,48 @@ class _ReportsPageState extends ConsumerState<ReportsPage> {
       (l10n.tr('rep_dead_stock'), Icons.hourglass_bottom_rounded),
     ];
 
+    final bm = context.bm;
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+          child: SaasPageHeader(
+            title: l10n.tr('nav_reports'),
+            subtitle: 'Period: ${_rangeLabel()}',
+            actions: [
+              for (final r in [
+                ('Month', 'This Month'),
+                ('Year', 'This Year'),
+                ('30d', 'Last 30d'),
+              ])
+                ChoiceChip(
+                  selected: _rangeMode == r.$1,
+                  label: Text(r.$2),
+                  onSelected: (_) {
+                    setState(() => _rangeMode = r.$1);
+                    _load();
+                  },
+                ),
+              OutlinedButton.icon(
+                onPressed: _pickCustomRange,
+                icon: const Icon(Icons.date_range_rounded, size: 17),
+                label: Text(_rangeMode == 'Custom' ? 'Custom Range ✓' : 'Custom Range'),
+              ),
+              if (_tabIndex == 3)
+                ElevatedButton.icon(
+                  onPressed: _showAddExpenseSheet,
+                  icon: const Icon(Icons.add_rounded, size: 18),
+                  label: const Text('Add Expense'),
+                ),
+            ],
+          ),
+        ),
         SizedBox(
-          height: 58,
+          height: 50,
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
             itemCount: tabs.length,
             separatorBuilder: (_, __) => const SizedBox(width: 8),
             itemBuilder: (_, i) => ChoiceChip(
@@ -102,6 +366,7 @@ class _ReportsPageState extends ConsumerState<ReportsPage> {
             ),
           ),
         ),
+        Divider(height: 1, color: bm.borderSubtle),
         Expanded(
           child: _loading
               ? const Padding(padding: EdgeInsets.all(16), child: SkeletonListView())
@@ -130,13 +395,10 @@ class _ReportsPageState extends ConsumerState<ReportsPage> {
                                 ),
                                 ElevatedButton.icon(
                                   style: ElevatedButton.styleFrom(backgroundColor: DesignTokens.whatsApp),
-                                  onPressed: () {
-                                    final url = WhatsAppShareHelper.buildWhatsAppUrl(
-                                      phone: '',
-                                      message: 'GST Summary for ${session.businessName} is ready.',
-                                    );
-                                    launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
-                                  },
+                                  onPressed: () => WhatsAppShareHelper.launchText(
+                                    phone: '',
+                                    message: 'GST Summary for ${session.businessName} is ready.',
+                                  ),
                                   icon: const Icon(Icons.chat_rounded, size: 16),
                                   label: const Text('Share with CA'),
                                 ),
@@ -156,7 +418,49 @@ class _ReportsPageState extends ConsumerState<ReportsPage> {
       0 => _buildDayBook(),
       1 => _buildKeyValueSummary('GSTR-1 Sales Summary', _gstr1),
       2 => _buildKeyValueSummary('GSTR-3B Tax Slabs Summary', _gstr3b),
-      3 => _buildSimpleList(_expenses, 'No expenses recorded yet', 'description', 'amount'),
+      3 => Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Align(
+              alignment: Alignment.centerRight,
+              child: ElevatedButton.icon(
+                onPressed: _showAddExpenseSheet,
+                icon: const Icon(Icons.add_rounded),
+                label: const Text('Record Expense'),
+              ),
+            ),
+            const SizedBox(height: 12),
+            if (_expenses.isEmpty)
+              EmptyStateView(
+                icon: Icons.money_off_rounded,
+                title: 'No expenses recorded yet',
+                subtitle: 'Log daily shop expenses (rent, electricity, tea, transport) for accurate Day Book totals.',
+                actionLabel: 'Record Expense',
+                onAction: _showAddExpenseSheet,
+              )
+            else
+              Card(
+                child: ListView.separated(
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  itemCount: _expenses.length,
+                  separatorBuilder: (_, __) => const Divider(height: 1),
+                  itemBuilder: (_, i) {
+                    final e = _expenses[i] as Map<String, dynamic>;
+                    final amt = (e['amount'] as num?)?.toDouble() ?? 0;
+                    return ListTile(
+                      title: Text('${e['categoryName'] ?? 'Expense'} • ${e['description'] ?? ''}'),
+                      subtitle: Text('${e['expenseDate'] ?? ''} • ${e['paymentMode'] ?? 'Cash'}'),
+                      trailing: Text(
+                        '-${formatInr(amt)}',
+                        style: tabularMoneyStyle.copyWith(color: DesignTokens.danger),
+                      ),
+                    );
+                  },
+                ),
+              ),
+          ],
+        ),
       4 => _buildSimpleList(_categorySales, 'No category sales yet', 'categoryName', 'totalSales'),
       _ => _buildSimpleList(_deadStock, 'No slow/dead stock items found', 'productName', 'currentStock'),
     };
@@ -175,11 +479,17 @@ class _ReportsPageState extends ConsumerState<ReportsPage> {
         Wrap(
           spacing: 12,
           runSpacing: 12,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             _MiniMetric('Total Sales', formatInr(totalSales), DesignTokens.info),
             _MiniMetric('Cash Sales', formatInr(cashSales), DesignTokens.success),
             _MiniMetric('UPI Sales', formatInr(upiSales), DesignTokens.brandPrimaryDefault),
             _MiniMetric('Cash in Drawer', formatInr(netCash), DesignTokens.warning),
+            ElevatedButton.icon(
+              onPressed: () => _showCashTallySheet(netCash),
+              icon: const Icon(Icons.point_of_sale_rounded, size: 18),
+              label: const Text('Galla / Cash Tally'),
+            ),
           ],
         ),
         const SizedBox(height: 16),
@@ -214,6 +524,105 @@ class _ReportsPageState extends ConsumerState<ReportsPage> {
             ),
           ),
       ],
+    );
+  }
+
+  Future<void> _showCashTallySheet(double netDayBookCash) async {
+    final openingCtrl = TextEditingController(text: '0');
+    final n500Ctrl = TextEditingController(text: '0');
+    final n200Ctrl = TextEditingController(text: '0');
+    final n100Ctrl = TextEditingController(text: '0');
+    final n50Ctrl = TextEditingController(text: '0');
+    final coinsCtrl = TextEditingController(text: '0');
+
+    await showAppBottomSheet<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) {
+          final opening = double.tryParse(openingCtrl.text.trim()) ?? 0;
+          final expected = opening + netDayBookCash;
+          final counted =
+              (int.tryParse(n500Ctrl.text.trim()) ?? 0) * 500 +
+              (int.tryParse(n200Ctrl.text.trim()) ?? 0) * 200 +
+              (int.tryParse(n100Ctrl.text.trim()) ?? 0) * 100 +
+              (int.tryParse(n50Ctrl.text.trim()) ?? 0) * 50 +
+              (double.tryParse(coinsCtrl.text.trim()) ?? 0);
+          final diff = counted - expected;
+          final matched = diff.abs() < 1;
+
+          return SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text('End-of-Day Galla (Cash Drawer) Tally', style: Theme.of(ctx).textTheme.titleMedium),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: openingCtrl,
+                  keyboardType: TextInputType.number,
+                  onChanged: (_) => setModalState(() {}),
+                  decoration: const InputDecoration(labelText: 'Opening Cash in Drawer (₹)'),
+                ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  children: [
+                    for (final pair in [
+                      ('₹500 ×', n500Ctrl),
+                      ('₹200 ×', n200Ctrl),
+                      ('₹100 ×', n100Ctrl),
+                      ('₹50 ×', n50Ctrl),
+                      ('Other / Coins ₹', coinsCtrl),
+                    ])
+                      SizedBox(
+                        width: 130,
+                        child: TextField(
+                          controller: pair.$2,
+                          keyboardType: TextInputType.number,
+                          onChanged: (_) => setModalState(() {}),
+                          decoration: InputDecoration(labelText: pair.$1),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: matched ? DesignTokens.successBg : DesignTokens.warningBg,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Expected in Drawer: ${formatInr(expected)}', style: tabularMoneyStyle),
+                      Text('Counted Cash: ${formatInr(counted)}', style: tabularMoneyStyle),
+                      const SizedBox(height: 4),
+                      Text(
+                        matched
+                            ? 'Galla Matched! ✅'
+                            : (diff > 0
+                                ? 'Excess Cash: +${formatInr(diff)} ⚠️'
+                                : 'Cash Short: ${formatInr(diff)} ⚠️'),
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          color: matched ? DesignTokens.success : DesignTokens.danger,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 14),
+                ElevatedButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('Done'),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
     );
   }
 
@@ -288,18 +697,20 @@ class _MiniMetric extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final bm = context.bm;
     return Container(
       width: 180,
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: DesignTokens.surfaceCard,
+        color: bm.surfaceCard,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: DesignTokens.borderSubtle),
+        border: Border.all(color: bm.borderSubtle),
+        boxShadow: bm.cardShadow,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(label, style: const TextStyle(fontSize: 12, color: DesignTokens.textSecondary)),
+          Text(label, style: TextStyle(fontSize: 12, color: bm.textSecondary)),
           const SizedBox(height: 6),
           Text(value, style: tabularMoneyStyle.copyWith(fontSize: 18, color: color)),
         ],

@@ -43,6 +43,13 @@ class SessionState {
 
   bool get isAuthenticated => accessToken != null && accessToken!.isNotEmpty;
 
+  bool get isCashierOnly {
+    final r = (role ?? '').trim().toLowerCase();
+    return r == 'cashier' || r == 'staff';
+  }
+
+  bool get isManagerOrOwner => !isCashierOnly;
+
   SessionState copyWith({
     String? serverBaseUrl,
     String? shopCode,
